@@ -9,7 +9,6 @@ const video = $('cameraVideo');
 const canvas = $('cvCanvas');
 const ctx = canvas.getContext('2d', { willReadFrequently: true });
 
-// Offscreen work canvas to keep processing fast and clean before overlays
 const workCanvas = document.createElement('canvas');
 workCanvas.width = 640;
 workCanvas.height = 480;
@@ -20,17 +19,13 @@ const tapeDetector = new TapeDetector();
 const controller = new ParkingController();
 const esp = new Esp32Client();
 
-let sourceMode = 'none'; // 'none' | 'camera' | 'sim' | 'photo'
+let sourceMode = 'none'; // 'none' | 'camera' | 'sim'
 let cameraStream = null;
 let loopTimer = null;
-let statusTimer = null;
+let selectedDir = 'front';
+let selectedFit = 'balanced';
 let manualCmd = { v: 0, w: 0, active: false };
-let lastFrameTs = performance.now();
-let smoothedFps = 0;
 
-// Built-in 2D->Perspective Parking Simulator state (robot relative to parking bay)
-// Bay center is at (0, 0), ArUco marker stands at (0, -35 cm) facing +Z toward robot.
-// Robot starts at (x = lateral cm, z = distance from marker cm, yaw = rad; 0 = facing marker)
 const sim = {
   x: 18,
   z: 105,
@@ -40,113 +35,139 @@ const sim = {
   w: 0,
 };
 
-function log(msg) {
-  const box = $('eventLog');
-  const time = new Date().toLocaleTimeString([], { hour12: false });
-  box.textContent = `[${time}] ${msg}\n` + box.textContent;
-  if (box.textContent.length > 4000) {
-    box.textContent = box.textContent.slice(0, 4000);
-  }
+const DIR_LABELS = {
+  left: 'Left of marker',
+  front: 'Center of marker',
+  right: 'Right of marker',
+};
+
+const FIT_LABELS = {
+  forgiving: 'Quick & forgiving',
+  balanced: 'Balanced fit',
+  strict: 'High precision',
+};
+
+const PHASE_LABELS = {
+  IDLE: 'Ready',
+  SEARCH_ARUCO: 'Finding Marker…',
+  APPROACH_ARUCO: 'Approaching Bay',
+  ALIGN_TAPE: 'Aligning to Tape',
+  FINAL_PARK: 'Final Positioning',
+  PARKED: 'Parked',
+  LOST_TARGET: 'Re-acquiring…',
+};
+
+function setCaption(text) {
+  $('statusCaption').textContent = text;
 }
 
 function getConfig() {
   const [bits, count] = $('arucoDict').value.split(',').map(Number);
+  const profile = PERFORMANCE_PROFILES[selectedFit] || PERFORMANCE_PROFILES.balanced;
   return {
     bits,
     count,
     targetMarkerId: Number($('targetMarkerId').value),
     markerSizeCm: Number($('markerSizeCm').value),
     focalPx: Number($('focalPx').value),
-    arucoDir: $('arucoDir').value,
-    customOffset: Number($('customOffset').value),
+    arucoDir: selectedDir,
+    customOffset: 0,
     targetDistCm: Number($('targetDistCm').value),
-    perfProfile: $('perfProfile').value,
+    perfProfile: selectedFit,
     tapeThresh: Number($('tapeThresh').value),
-    tapeMargin: Number($('tapeMargin').value),
-    distTolCm: Number($('distTolCm').value),
-    latTol: Number($('latTol').value) / 100,
-    angTolDeg: Number($('angTolDeg').value),
-    creepSpeed: Number($('creepSpeed').value),
+    tapeMargin: 35,
+    distTolCm: profile.distTolCm,
+    latTol: profile.latTol,
+    angTolDeg: profile.angTolDeg,
+    creepSpeed: profile.creepSpeed,
   };
-}
-
-function applyProfileToSliders(profileKey) {
-  const p = PERFORMANCE_PROFILES[profileKey] || PERFORMANCE_PROFILES.balanced;
-  $('distTolCm').value = String(p.distTolCm);
-  $('latTol').value = String(Math.round(p.latTol * 100));
-  $('angTolDeg').value = String(p.angTolDeg);
-  $('creepSpeed').value = String(p.creepSpeed);
-  updateSliderLabels();
-}
-
-function updateSliderLabels() {
-  $('lblMaxPwm').textContent = $('maxPwmSlider').value;
-  $('lblManScale').textContent = `${$('manScaleSlider').value}%`;
-  $('lblFocal').textContent = $('focalPx').value;
-  $('lblOffset').textContent = Number($('customOffset').value).toFixed(2);
-  $('lblTapeThresh').textContent = $('tapeThresh').value;
-  $('lblTapeMargin').textContent = $('tapeMargin').value;
-  $('lblDistTol').textContent = Number($('distTolCm').value).toFixed(1);
-  $('lblLatTol').textContent = `${$('latTol').value}%`;
-  $('lblAngTol').innerHTML = `${$('angTolDeg').value}&deg;`;
-  $('lblCreep').textContent = Number($('creepSpeed').value).toFixed(2);
-}
-
-function setPill(id, text, cls = '') {
-  const el = $(id);
-  el.textContent = text;
-  el.className = 'pill' + (cls ? ` ${cls}` : '');
 }
 
 function syncEspConfig() {
   esp.configure($('espUrl').value.trim(), $('connMode').value);
 }
 
-async function pollEspStatus() {
+function updateMainButton() {
+  const btn = $('btnMainAction');
+  const label = $('ctaLabel');
+  const playIcon = $('ctaIconPlay');
+  const stopIcon = $('ctaIconStop');
+
+  if (controller.active) {
+    btn.className = 'btn-cta stopping';
+    label.textContent = 'Stop Parking';
+    playIcon.classList.add('hidden');
+    stopIcon.classList.remove('hidden');
+  } else if (controller.state === 'PARKED') {
+    btn.className = 'btn-cta parked';
+    label.textContent = 'Park Again';
+    playIcon.classList.remove('hidden');
+    stopIcon.classList.add('hidden');
+  } else {
+    btn.className = 'btn-cta';
+    label.textContent = 'Start Auto Park';
+    playIcon.classList.remove('hidden');
+    stopIcon.classList.add('hidden');
+  }
+}
+
+function updateStepper(state) {
+  const s1 = $('stepLocate');
+  const s2 = $('stepAlign');
+  const s3 = $('stepPark');
+  [s1, s2, s3].forEach((el) => el.classList.remove('active', 'done'));
+
+  if (state === 'SEARCH_ARUCO' || state === 'APPROACH_ARUCO' || state === 'LOST_TARGET') {
+    s1.classList.add('active');
+  } else if (state === 'ALIGN_TAPE' || state === 'FINAL_PARK') {
+    s1.classList.add('done');
+    s2.classList.add('active');
+  } else if (state === 'PARKED') {
+    s1.classList.add('done');
+    s2.classList.add('done');
+    s3.classList.add('done');
+  }
+}
+
+async function pollConnection() {
   syncEspConfig();
+  const chip = $('btnConnChip');
+  const label = $('connLabel');
+  if (esp.mode === 'mock') {
+    chip.className = 'conn-chip demo';
+    label.textContent = 'Demo';
+    return;
+  }
   try {
     const st = await esp.status();
-    setPill('pillMaster', `Master: Online (${st.master_side || 'L'})`, 'ok');
-    setPill(
-      'pillSlave',
-      st.slave_online ? `Slave: Online (${st.slave_age_ms ?? 0}ms)` : 'Slave: Offline',
-      st.slave_online ? 'ok' : 'warn'
-    );
-    setPill('pillArmed', st.armed ? 'ARMED' : 'Disarmed', st.armed ? 'danger' : '');
-
+    chip.className = 'conn-chip online';
+    label.textContent = st.slave_online ? 'Connected' : '1 Side Only';
     if (!st.armed && esp.armed) {
       esp.armed = false;
       esp.lease = 0;
       if (controller.active) {
-        controller.stop('ESP32 disarmed (watchdog or fault)');
-        log('ESP32 disarmed externally; auto-park paused.');
+        controller.stop('Robot paused');
+        updateMainButton();
+        setCaption('Robot connection paused. Tap Start Auto Park to resume.');
       }
     }
-
-    if (st.left) {
-      $('mLeftEsp').textContent = `PWM ${st.left.m1_pwm}/${st.left.m2_pwm} • Enc ${st.left.c0}/${st.left.c1}`;
-    }
-    if (st.right) {
-      $('mRightEsp').textContent = `PWM ${st.right.m1_pwm}/${st.right.m2_pwm} • Enc ${st.right.c0}/${st.right.c1}`;
-    }
   } catch {
-    setPill('pillMaster', 'Master: Disconnected', 'danger');
-    setPill('pillSlave', 'Slave: Offline', '');
-    setPill('pillArmed', 'Disarmed', '');
+    chip.className = 'conn-chip';
+    label.textContent = 'Offline';
   }
 }
 
-async function emergencyStop(reason = 'Emergency STOP triggered') {
-  controller.stop(reason);
+async function stopAll(message = 'Parking stopped.') {
+  controller.stop(message);
   manualCmd = { v: 0, w: 0, active: false };
   sim.v = 0;
   sim.w = 0;
-  $('btnAutoPark').textContent = 'Start Auto Park';
+  updateMainButton();
+  updateStepper('IDLE');
+  $('hudPhase').textContent = 'Ready';
+  $('hudPhase').className = 'hud-pill';
   await esp.stop();
-  setPill('pillArmed', 'Disarmed', '');
-  setPill('pillState', 'ESTOP', 'danger');
-  $('hudState').textContent = 'STATE: ESTOP';
-  log(reason);
+  setCaption(message);
 }
 
 function stopFeed() {
@@ -160,32 +181,69 @@ function stopFeed() {
   }
   video.srcObject = null;
   sourceMode = 'none';
-  $('btnStopSource').disabled = true;
-  $('btnResetSim').style.display = 'none';
+  $('viewportEmpty').classList.remove('hidden');
+  $('hudOverlay').classList.add('hidden');
+  $('btnResetDemo').classList.add('hidden');
 }
 
-function resetSimPose() {
+async function startCamera() {
+  stopFeed();
+  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+    setCaption('Camera unavailable here — tap Try Demo to preview parking.');
+    return false;
+  }
+  try {
+    cameraStream = await navigator.mediaDevices.getUserMedia({
+      audio: false,
+      video: { facingMode: { ideal: 'environment' }, width: { ideal: 640 }, height: { ideal: 480 } },
+    });
+    video.srcObject = cameraStream;
+    await video.play();
+    sourceMode = 'camera';
+    $('viewportEmpty').classList.add('hidden');
+    $('hudOverlay').classList.remove('hidden');
+    setCaption('Camera ready. Tap Start Auto Park when aligned with the bay.');
+    scheduleLoop();
+    return true;
+  } catch {
+    setCaption('Camera permission denied. Allow camera access or tap Try Demo.');
+    return false;
+  }
+}
+
+function resetDemoPose() {
   sim.x = 18;
   sim.z = 105;
   sim.yaw = 0.24;
   sim.v = 0;
   sim.w = 0;
   sim.lastStepMs = performance.now();
-  log('Simulator pose reset (x=18cm, z=105cm, yaw=+14°).');
+  if (controller.state === 'PARKED') {
+    controller.reset();
+    updateMainButton();
+    updateStepper('IDLE');
+  }
 }
 
-/**
- * Render a synthetic perspective floor scene with:
- *  - Bright concrete/tile floor
- *  - Square black electrical tape parking bay
- *  - Real scannable ArUco marker matching active dictionary + targetMarkerId
- */
+function startDemo() {
+  stopFeed();
+  $('connMode').value = 'mock';
+  syncEspConfig();
+  pollConnection();
+  resetDemoPose();
+  sourceMode = 'sim';
+  $('viewportEmpty').classList.add('hidden');
+  $('hudOverlay').classList.remove('hidden');
+  $('btnResetDemo').classList.remove('hidden');
+  setCaption('Demo active. Tap Start Auto Park to watch autonomous parking.');
+  scheduleLoop();
+}
+
 function renderSimulatorFrame(cfg) {
   const now = performance.now();
   const dt = Math.min(0.15, (now - sim.lastStepMs) / 1000);
   sim.lastStepMs = now;
 
-  // Integrate differential drive kinematics in cm / rad
   const linSpeedCmPerSec = 38;
   const angSpeedRadPerSec = 1.15;
   sim.yaw += sim.w * angSpeedRadPerSec * dt;
@@ -199,16 +257,14 @@ function renderSimulatorFrame(cfg) {
   const H = workCanvas.height;
   const focal = cfg.focalPx || 580;
 
-  // Background wall + bright floor
-  workCtx.fillStyle = '#cbd5e1';
+  workCtx.fillStyle = '#e2e8f0';
   workCtx.fillRect(0, 0, W, H * 0.44);
   const floorGrad = workCtx.createLinearGradient(0, H * 0.44, 0, H);
-  floorGrad.addColorStop(0, '#dde5ee');
-  floorGrad.addColorStop(1, '#eef2f6');
+  floorGrad.addColorStop(0, '#f1f5f9');
+  floorGrad.addColorStop(1, '#ffffff');
   workCtx.fillStyle = floorGrad;
   workCtx.fillRect(0, H * 0.44, W, H * 0.56);
 
-  // Camera extrinsics: mounted 24cm high, pitched down 20 deg
   const camHeight = 24;
   const pitch = 0.34;
   const cosP = Math.cos(pitch);
@@ -217,14 +273,11 @@ function renderSimulatorFrame(cfg) {
   const sinY = Math.sin(sim.yaw);
 
   function projectWorld(wx, wy, wz) {
-    // Transform world (relative to marker origin at 0,0,0) into robot frame
     const dx = wx - sim.x;
-    const dz = sim.z - wz; // positive forward from robot toward marker (z=0)
+    const dz = sim.z - wz;
     const rx = dx * cosY - dz * sinY;
     const rz = dx * sinY + dz * cosY;
-    const ry = camHeight - wy; // camera Y points downward
-
-    // Rotate by camera downward pitch
+    const ry = camHeight - wy;
     const cy = ry * cosP - rz * sinP;
     const cz = ry * sinP + rz * cosP;
     if (cz <= 4) return null;
@@ -235,19 +288,17 @@ function renderSimulatorFrame(cfg) {
     };
   }
 
-  // Draw black electrical tape parking square on floor (y=0)
-  // Square spans x in [-20, +20] cm, z in [5, 45] cm (in front of marker at z=0)
-  const tapeCornersWorld = [
+  const tapePts = [
     [-20, 0, 5],
     [20, 0, 5],
     [20, 0, 45],
     [-20, 0, 45],
-  ];
-  const tapePts = tapeCornersWorld.map(([wx, wy, wz]) => projectWorld(wx, wy, wz));
+  ].map(([wx, wy, wz]) => projectWorld(wx, wy, wz));
+
   if (tapePts.every(Boolean)) {
     workCtx.save();
-    workCtx.strokeStyle = '#111317';
-    workCtx.lineWidth = Math.max(8, Math.min(20, (900 / sim.z)));
+    workCtx.strokeStyle = '#0f172a';
+    workCtx.lineWidth = Math.max(8, Math.min(20, 900 / sim.z));
     workCtx.lineJoin = 'miter';
     workCtx.beginPath();
     workCtx.moveTo(tapePts[0].x, tapePts[0].y);
@@ -259,7 +310,6 @@ function renderSimulatorFrame(cfg) {
     workCtx.restore();
   }
 
-  // Draw authentic scannable ArUco marker upright at z=0, y in [10, 10+markerSizeCm]
   const mSize = cfg.markerSizeCm || 10;
   const half = mSize * 0.5;
   const centerProj = projectWorld(0, 12 + half, 0);
@@ -277,22 +327,17 @@ function drawRealAruco(c, cx, cy, sizePx, bits, id) {
   const code = dict?.codeList?.[id] || dict?.codeList?.[0];
   if (!code) return;
 
-  const grid = bits + 2; // 1-cell black border around inner bits
+  const grid = bits + 2;
   const quiet = sizePx * 0.16;
   const x0 = cx - sizePx * 0.5;
   const y0 = cy - sizePx * 0.5;
   const cell = sizePx / grid;
 
   c.save();
-  // White quiet zone card
   c.fillStyle = '#ffffff';
   c.fillRect(x0 - quiet, y0 - quiet, sizePx + quiet * 2, sizePx + quiet * 2);
-
-  // Full black border background
   c.fillStyle = '#000000';
   c.fillRect(x0, y0, sizePx, sizePx);
-
-  // Inner bit cells ('1' = white, '0' = black)
   c.fillStyle = '#ffffff';
   for (let r = 0; r < bits; r++) {
     for (let col = 0; col < bits; col++) {
@@ -302,6 +347,59 @@ function drawRealAruco(c, cx, cy, sizePx, bits, id) {
     }
   }
   c.restore();
+}
+
+/**
+ * Clean, minimal consumer-grade camera guides (no cluttered debug masks).
+ */
+function drawCleanGuides(aruco, tape, W, H) {
+  ctx.save();
+
+  // Subtle center alignment ticks at bottom
+  ctx.strokeStyle = 'rgba(255, 255, 255, 0.45)';
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.moveTo(W * 0.5, H - 22);
+  ctx.lineTo(W * 0.5, H - 8);
+  ctx.stroke();
+
+  // Clean bay lane guide when black tape is locked
+  if (tape && tape.detected && tape.bounds) {
+    const { leftX, rightX, barLeftPt, barRightPt } = tape.bounds;
+    const { y0, y1 } = tape.roi;
+    const aligned = Math.abs(tape.lateralError) <= 0.12 && Math.abs(tape.angleErrorDeg) <= 7;
+    ctx.strokeStyle = aligned ? 'rgba(5, 150, 105, 0.9)' : 'rgba(37, 99, 235, 0.85)';
+    ctx.lineWidth = 3;
+    ctx.lineCap = 'round';
+
+    if (leftX !== null && rightX !== null) {
+      ctx.beginPath();
+      ctx.moveTo(leftX, y0 + 14);
+      ctx.lineTo(leftX, y1 - 14);
+      ctx.moveTo(rightX, y0 + 14);
+      ctx.lineTo(rightX, y1 - 14);
+      ctx.stroke();
+    }
+    if (barLeftPt && barRightPt) {
+      ctx.beginPath();
+      ctx.moveTo(barLeftPt.x, barLeftPt.y);
+      ctx.lineTo(barRightPt.x, barRightPt.y);
+      ctx.stroke();
+    }
+  }
+
+  // Clean marker lock frame
+  if (aruco && aruco.detected) {
+    ctx.strokeStyle = '#059669';
+    ctx.lineWidth = 3.5;
+    ctx.lineJoin = 'round';
+    ctx.beginPath();
+    aruco.corners.forEach((p, i) => (i ? ctx.lineTo(p.x, p.y) : ctx.moveTo(p.x, p.y)));
+    ctx.closePath();
+    ctx.stroke();
+  }
+
+  ctx.restore();
 }
 
 function processFrame() {
@@ -321,10 +419,6 @@ function processFrame() {
     return;
   }
 
-  runVisionAndControl(cfg);
-}
-
-function runVisionAndControl(cfg) {
   const W = workCanvas.width;
   const H = workCanvas.height;
   canvas.width = W;
@@ -334,12 +428,9 @@ function runVisionAndControl(cfg) {
   const aruco = tracker.detect(imageData, cfg);
   const tape = tapeDetector.detect(imageData, cfg);
 
-  // Copy raw frame to visible canvas, then draw CV overlays
   ctx.drawImage(workCanvas, 0, 0);
-  tapeDetector.drawOverlay(ctx, tape, W);
-  tracker.drawOverlay(ctx, aruco, W, H);
+  drawCleanGuides(aruco, tape, W, H);
 
-  // Determine velocity command from either Auto Park FSM or Manual D-Pad
   let cmdV = 0;
   let cmdW = 0;
   let fsmOut = {
@@ -348,17 +439,15 @@ function runVisionAndControl(cfg) {
     w: 0,
     score: controller.lastScore,
     parked: controller.state === 'PARKED',
-    reason: controller.lastReason,
   };
 
   if (controller.active) {
     fsmOut = controller.step(aruco, tape, cfg);
     cmdV = fsmOut.v;
     cmdW = fsmOut.w;
-
     if (fsmOut.parked) {
-      $('btnAutoPark').textContent = 'Start Auto Park';
-      log(fsmOut.reason);
+      updateMainButton();
+      setCaption(`Parked cleanly (${fsmOut.score}% alignment).`);
       esp.stop().catch(() => {});
     }
   } else if (manualCmd.active) {
@@ -370,242 +459,161 @@ function runVisionAndControl(cfg) {
   sim.w = esp.armed ? cmdW : 0;
 
   if (esp.armed) {
-    esp.drive(cmdV, cmdW).catch((err) => {
-      log(`Drive command failed: ${err.message}`);
-      emergencyStop('Lost link to Master ESP32').catch(() => {});
+    esp.drive(cmdV, cmdW).catch(() => {
+      stopAll('Lost connection to robot — stopped safely.').catch(() => {});
     });
   }
 
-  // Update metrics & HUD
-  const now = performance.now();
-  const fps = 1000 / Math.max(1, now - lastFrameTs);
-  lastFrameTs = now;
-  smoothedFps = smoothedFps ? smoothedFps * 0.8 + fps * 0.2 : fps;
+  // Update clean floating HUD pills
+  const phaseEl = $('hudPhase');
+  const distEl = $('hudDistance');
+  const st = fsmOut.state || 'IDLE';
+  phaseEl.textContent = PHASE_LABELS[st] || 'Ready';
+  phaseEl.className = 'hud-pill' + (st === 'PARKED' ? ' success' : st === 'LOST_TARGET' ? ' warn' : '');
 
-  $('mAruco').textContent = aruco.detected
-    ? `ID ${aruco.id} • ${aruco.distanceCm.toFixed(1)} cm`
-    : 'None';
-  $('mBearing').textContent = aruco.detected
-    ? `err ${(aruco.bearingError * 100).toFixed(0)}% • yaw ${(aruco.perspectiveSkew * 100).toFixed(0)}%`
-    : '--';
-  $('mTape').textContent = tape.detected
-    ? `Conf ${Math.round(tape.confidence * 100)}% • lat ${(tape.lateralError * 100).toFixed(0)}%`
-    : `Searching (cap ${Math.round(tape.adaptiveCap)})`;
-  $('mTapeAngle').textContent = tape.detected
-    ? `${tape.angleErrorDeg.toFixed(1)}° • Y ${Math.round(tape.frontBarY * 100)}%`
-    : '--';
-  $('mCmd').textContent = `${cmdV.toFixed(2)}, ${cmdW.toFixed(2)}`;
-  $('mFps').textContent = `${smoothedFps.toFixed(1)} fps`;
+  if (st === 'PARKED') {
+    distEl.textContent = `${fsmOut.score}% Fit`;
+    distEl.className = 'hud-pill success';
+  } else if (aruco.detected) {
+    distEl.textContent = `${Math.round(aruco.distanceCm)} cm`;
+    distEl.className = 'hud-pill';
+  } else {
+    distEl.textContent = 'No Marker';
+    distEl.className = 'hud-pill';
+  }
 
-  const stateText = fsmOut.state || 'IDLE';
-  $('hudState').textContent = `STATE: ${stateText}`;
-  $('hudScore').textContent = `PARK SCORE: ${fsmOut.score}%`;
-  setPill(
-    'pillState',
-    stateText,
-    stateText === 'PARKED' ? 'ok' : stateText === 'LOST_TARGET' ? 'warn' : 'accent'
-  );
-  $('parkGuidanceNote').textContent = fsmOut.reason;
+  updateStepper(st);
 }
 
 function scheduleLoop() {
   if (sourceMode !== 'camera' && sourceMode !== 'sim') return;
   try {
     processFrame();
-  } catch (err) {
-    log(`CV loop error: ${err.message}`);
+  } catch {
+    // Keep camera loop resilient
   }
-  loopTimer = setTimeout(scheduleLoop, 65); // ~15 Hz matches ESP32 300ms watchdog cleanly
+  loopTimer = setTimeout(scheduleLoop, 65);
 }
 
-// --- Event Listeners ---
-document.querySelectorAll('.tab-btn').forEach((btn) => {
+// --- UI Wiring ---
+document.querySelectorAll('[data-dir]').forEach((btn) => {
   btn.addEventListener('click', () => {
-    document.querySelectorAll('.tab-btn').forEach((b) => b.classList.remove('active'));
-    document.querySelectorAll('.tab-panel').forEach((p) => p.classList.remove('active'));
+    document.querySelectorAll('[data-dir]').forEach((b) => b.classList.remove('active'));
     btn.classList.add('active');
-    $(`tab-${btn.dataset.tab}`).classList.add('active');
+    selectedDir = btn.dataset.dir;
+    $('lblApproachSummary').textContent = DIR_LABELS[selectedDir] || '';
   });
 });
 
-$('perfProfile').addEventListener('change', (e) => {
-  applyProfileToSliders(e.target.value);
-  log(`Model performance profile set to: ${e.target.value}`);
+document.querySelectorAll('[data-fit]').forEach((btn) => {
+  btn.addEventListener('click', () => {
+    document.querySelectorAll('[data-fit]').forEach((b) => b.classList.remove('active'));
+    btn.classList.add('active');
+    selectedFit = btn.dataset.fit;
+    $('lblFitSummary').textContent = FIT_LABELS[selectedFit] || '';
+  });
 });
 
-[
-  'maxPwmSlider',
-  'manScaleSlider',
-  'focalPx',
-  'customOffset',
-  'tapeThresh',
-  'tapeMargin',
-  'distTolCm',
-  'latTol',
-  'angTolDeg',
-  'creepSpeed',
-].forEach((id) => $(id).addEventListener('input', updateSliderLabels));
-
-$('btnStartCamera').addEventListener('click', async () => {
-  stopFeed();
-  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
-    log('Live camera requires HTTPS or Capacitor app. Use Scan Photo or Start Simulator on plain HTTP.');
-    return;
-  }
-  try {
-    cameraStream = await navigator.mediaDevices.getUserMedia({
-      audio: false,
-      video: { facingMode: { ideal: 'environment' }, width: { ideal: 640 }, height: { ideal: 480 } },
-    });
-    video.srcObject = cameraStream;
-    await video.play();
-    sourceMode = 'camera';
-    $('btnStopSource').disabled = false;
-    log('Rear camera started.');
-    scheduleLoop();
-  } catch (err) {
-    log(`Camera unavailable: ${err.message}`);
-  }
+$('btnStartCamera').addEventListener('click', () => startCamera());
+$('btnStartSim').addEventListener('click', () => startDemo());
+$('btnResetDemo').addEventListener('click', () => {
+  resetDemoPose();
+  setCaption('Demo position reset.');
 });
 
-$('btnStartSim').addEventListener('click', () => {
-  stopFeed();
-  if ($('connMode').value !== 'mock') {
-    $('connMode').value = 'mock';
-    syncEspConfig();
-    log('Switched robot backend to Built-in Mock ESP32 for Simulator.');
-  }
-  resetSimPose();
-  sourceMode = 'sim';
-  $('btnStopSource').disabled = false;
-  $('btnResetSim').style.display = 'inline-flex';
-  scheduleLoop();
-});
-
-$('btnResetSim').addEventListener('click', () => {
-  resetSimPose();
-  if (controller.state === 'PARKED') {
-    controller.reset();
-  }
-});
-
-$('btnStopSource').addEventListener('click', () => {
-  stopFeed();
-  log('Vision feed stopped.');
-});
-
-$('photoInput').addEventListener('change', async (e) => {
-  const file = e.target.files?.[0];
-  if (!file) return;
-  stopFeed();
-  const url = URL.createObjectURL(file);
-  const img = new Image();
-  try {
-    img.src = url;
-    await img.decode();
-    const scale = Math.min(1, 640 / Math.max(img.naturalWidth, img.naturalHeight));
-    workCanvas.width = Math.round(img.naturalWidth * scale);
-    workCanvas.height = Math.round(img.naturalHeight * scale);
-    workCtx.drawImage(img, 0, 0, workCanvas.width, workCanvas.height);
-    sourceMode = 'photo';
-    runVisionAndControl(getConfig());
-    log(`Scanned photo (${img.naturalWidth}x${img.naturalHeight}).`);
-  } catch (err) {
-    log(`Photo scan failed: ${err.message}`);
-  } finally {
-    URL.revokeObjectURL(url);
-    e.target.value = '';
-  }
-});
-
-$('btnConnect').addEventListener('click', async () => {
-  syncEspConfig();
-  try {
-    const h = await esp.health();
-    log(`Connected to ${h.role} (side ${h.side}, slave_online=${h.slave_online}).`);
-    await pollEspStatus();
-  } catch (err) {
-    log(`Connection failed to ${esp.baseUrl}: ${err.message}`);
-  }
-});
-
-$('btnArm').addEventListener('click', async () => {
-  syncEspConfig();
-  try {
-    const res = await esp.arm();
-    log(`Motors ARMED (lease=${res.lease}, max_pwm=${res.max_pwm}, slave_online=${res.slave_online}).`);
-    await pollEspStatus();
-  } catch (err) {
-    log(`Arm failed: ${err.message}`);
-  }
-});
-
-$('btnAutoPark').addEventListener('click', async () => {
+$('btnMainAction').addEventListener('click', async () => {
   if (controller.active) {
-    controller.stop('Paused by operator');
-    $('btnAutoPark').textContent = 'Start Auto Park';
-    log('Auto Park paused.');
+    await stopAll('Parking stopped.');
     return;
   }
+
+  // Auto-start camera if no feed is active
   if (sourceMode === 'none') {
-    log('Start Rear Camera or Start Simulator first.');
-    return;
+    const ok = await startCamera();
+    if (!ok) return;
   }
+
+  if (sourceMode === 'sim' && controller.state === 'PARKED') {
+    resetDemoPose();
+  }
+
+  syncEspConfig();
   if (!esp.armed) {
     try {
-      syncEspConfig();
       await esp.arm();
-      log('Auto-armed ESP32 for autonomous parking.');
-    } catch (err) {
-      log(`Cannot start Auto Park: ${err.message}`);
+    } catch {
+      setCaption('Cannot reach robot at ' + esp.baseUrl + '. Check Wi-Fi or switch to Demo Mode.');
       return;
     }
   }
+
   controller.start();
-  $('btnAutoPark').textContent = 'Pause Auto Park';
-  log('Autonomous parking started.');
+  updateMainButton();
+  setCaption('Autonomous parking in progress…');
 });
 
-$('btnEstop').addEventListener('click', () => emergencyStop());
+// Settings Sheet
+function openSettings() {
+  $('settingsBackdrop').classList.add('open');
+}
+function closeSettings() {
+  $('settingsBackdrop').classList.remove('open');
+}
+
+$('btnOpenSettings').addEventListener('click', openSettings);
+$('btnConnChip').addEventListener('click', openSettings);
+$('btnCloseSettings').addEventListener('click', closeSettings);
+$('settingsBackdrop').addEventListener('click', (e) => {
+  if (e.target === $('settingsBackdrop')) closeSettings();
+});
+
+$('btnSwitchCamera').addEventListener('click', async () => {
+  closeSettings();
+  await startCamera();
+});
+$('btnSwitchDemo').addEventListener('click', () => {
+  closeSettings();
+  startDemo();
+});
+$('btnStopFeed').addEventListener('click', () => {
+  stopAll('Camera feed turned off.').catch(() => {});
+  stopFeed();
+  closeSettings();
+});
+
+$('focalPx').addEventListener('input', () => ($('lblFocal').textContent = $('focalPx').value));
+$('tapeThresh').addEventListener('input', () => ($('lblTapeThresh').textContent = $('tapeThresh').value));
+$('maxPwmSlider').addEventListener('input', () => ($('lblMaxPwm').textContent = $('maxPwmSlider').value));
 
 $('btnApplyPwm').addEventListener('click', async () => {
   syncEspConfig();
-  const maxPwm = Number($('maxPwmSlider').value);
   try {
-    const res = await esp.setConfig({ maxPwm });
-    log(`Updated Max PWM on Master & Slave ESP32 to ${res.max_pwm}.`);
-  } catch (err) {
-    log(`Failed to set Max PWM: ${err.message}`);
+    const res = await esp.setConfig({ maxPwm: Number($('maxPwmSlider').value) });
+    setCaption(`Motor speed limit updated to ${res.max_pwm}.`);
+  } catch {
+    setCaption('Could not reach robot to update speed limit.');
   }
 });
 
-$('btnZeroEnc').addEventListener('click', async () => {
-  syncEspConfig();
-  try {
-    await esp.setConfig({ zeroEncoders: true });
-    log('Zeroed encoders on both ESP32s.');
-  } catch (err) {
-    log(`Zero encoders failed: ${err.message}`);
-  }
-});
-
-// Manual D-pad hold-to-drive controls
+// Simple Manual Pad inside Settings
 document.querySelectorAll('.dpad button').forEach((btn) => {
-  const startMove = (ev) => {
+  const startMove = async (ev) => {
     ev.preventDefault();
-    if (controller.active) {
-      controller.stop('Manual override');
-      $('btnAutoPark').textContent = 'Start Auto Park';
+    if (controller.active) controller.stop('Manual drive');
+    syncEspConfig();
+    if (!esp.armed) {
+      try {
+        await esp.arm();
+      } catch {
+        return;
+      }
     }
-    const scale = Number($('manScaleSlider').value) / 100;
-    const baseV = Number(btn.dataset.v) || 0;
-    const baseW = Number(btn.dataset.w) || 0;
     manualCmd = {
-      v: (baseV / 0.65) * scale,
-      w: (baseW / 0.65) * scale,
+      v: Number(btn.dataset.v) || 0,
+      w: Number(btn.dataset.w) || 0,
       active: true,
     };
-    if (esp.armed) esp.drive(manualCmd.v, manualCmd.w).catch(() => {});
+    esp.drive(manualCmd.v, manualCmd.w).catch(() => {});
   };
   const endMove = (ev) => {
     ev.preventDefault();
@@ -618,24 +626,23 @@ document.querySelectorAll('.dpad button').forEach((btn) => {
   btn.addEventListener('pointerleave', endMove);
 });
 
-// Safety: stop motors if page loses focus/visibility
+// Safety: always stop if app goes to background
 document.addEventListener('visibilitychange', () => {
-  if (document.hidden && esp.armed) {
-    emergencyStop('Page hidden — motors disarmed safely.');
+  if (document.hidden && (esp.armed || controller.active)) {
+    stopAll('Paused when app moved to background.').catch(() => {});
   }
 });
 window.addEventListener('pagehide', () => {
-  if (esp.armed) emergencyStop('Page closed — motors disarmed.');
+  if (esp.armed) esp.stop().catch(() => {});
 });
 
-// Heartbeat when armed with manual idle so watchdog stays fed without moving
+// Heartbeat if manually armed without camera loop
 setInterval(() => {
   if (esp.armed && sourceMode === 'none') {
     esp.drive(manualCmd.active ? manualCmd.v : 0, manualCmd.active ? manualCmd.w : 0).catch(() => {});
   }
 }, 100);
 
-updateSliderLabels();
-applyProfileToSliders('balanced');
-statusTimer = setInterval(pollEspStatus, 500);
-pollEspStatus();
+setInterval(pollConnection, 1500);
+pollConnection();
+updateMainButton();

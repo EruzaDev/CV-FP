@@ -2,10 +2,10 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
-  <title>Kenny CV Autonomous Parking</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>ParkPilot — Autonomous Parking</title>
   <link rel="stylesheet" href="./styles.css">
-  <!-- Offline vendored js-aruco2 + dictionaries (copied from Kenny) -->
+  <!-- Offline vendored js-aruco2 + dictionaries -->
   <script src="./vendor/cv.js"></script>
   <script src="./vendor/aruco.js"></script>
   <script src="./vendor/aruco_4x4_1000.js"></script>
@@ -13,243 +13,252 @@
   <script src="./vendor/aruco_6x6_1000.js"></script>
 </head>
 <body>
-  <div class="app-shell">
-    <header class="topbar">
+  <main class="app">
+    <!-- Minimal Header -->
+    <header class="header">
       <div class="brand">
-        <h1>Kenny CV Autonomous Parking</h1>
-        <span>Dual-ESP32 Wi-Fi API &bull; ArUco Distance + Black Electrical Tape Alignment</span>
+        <div class="brand-mark" aria-hidden="true">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+            <rect x="3" y="3" width="18" height="18" rx="4"></rect>
+            <path d="M9 17V7h4a3 3 0 0 1 0 6H9"></path>
+          </svg>
+        </div>
+        <div class="brand-text">
+          <h1>ParkPilot</h1>
+          <p>Autonomous Bay Parking</p>
+        </div>
       </div>
-      <div class="pill-row">
-        <span id="pillMaster" class="pill">Master: Disconnected</span>
-        <span id="pillSlave" class="pill">Slave: Offline</span>
-        <span id="pillArmed" class="pill">Disarmed</span>
-        <span id="pillState" class="pill accent">IDLE</span>
+
+      <div class="header-actions">
+        <button id="btnConnChip" class="conn-chip" type="button" aria-label="Robot connection status">
+          <span class="conn-dot" aria-hidden="true"></span>
+          <span id="connLabel">Offline</span>
+        </button>
+        <button id="btnOpenSettings" class="icon-btn" type="button" aria-label="Open settings">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <circle cx="12" cy="12" r="3"></circle>
+            <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"></path>
+          </svg>
+        </button>
       </div>
     </header>
 
-    <div class="main-grid">
-      <!-- Left Column: Live CV Camera / Simulator + Telemetry -->
-      <section class="card">
-        <h2>Vision Feed &amp; CV Overlays</h2>
-        <div class="viewport-wrap">
-          <video id="cameraVideo" playsinline muted></video>
-          <canvas id="cvCanvas" width="640" height="480"></canvas>
-          <div id="hudState" class="hud-badge">STATE: IDLE</div>
-          <div id="hudScore" class="hud-score">PARK SCORE: --%</div>
-        </div>
+    <!-- Main Camera Stage -->
+    <section class="stage-card" aria-label="Parking camera view">
+      <div class="viewport">
+        <video id="cameraVideo" playsinline muted></video>
+        <canvas id="cvCanvas" width="640" height="480"></canvas>
 
-        <div class="btn-row">
-          <button id="btnStartCamera" class="btn-primary">Start Rear Camera</button>
-          <button id="btnStartSim" class="btn-warn">Start Simulator</button>
-          <button id="btnStopSource" disabled>Stop Feed</button>
-          <label class="file-btn" for="photoInput">Scan Photo</label>
-          <input id="photoInput" type="file" accept="image/*" capture="environment">
-        </div>
-
-        <div class="metrics-grid">
-          <div class="metric">
-            <div class="k">ArUco ID / Dist</div>
-            <div id="mAruco" class="v">None</div>
+        <!-- Clean Empty State before Camera Starts -->
+        <div id="viewportEmpty" class="viewport-empty">
+          <div class="empty-icon" aria-hidden="true">
+            <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"></path>
+              <circle cx="12" cy="13" r="4"></circle>
+            </svg>
           </div>
-          <div class="metric">
-            <div class="k">ArUco Bearing / Yaw</div>
-            <div id="mBearing" class="v">--</div>
-          </div>
-          <div class="metric">
-            <div class="k">Tape Box Align</div>
-            <div id="mTape" class="v">Searching</div>
-          </div>
-          <div class="metric">
-            <div class="k">Tape Angle / Bar Y</div>
-            <div id="mTapeAngle" class="v">--</div>
-          </div>
-          <div class="metric">
-            <div class="k">Command (v, w)</div>
-            <div id="mCmd" class="v">0.00, 0.00</div>
-          </div>
-          <div class="metric">
-            <div class="k">FPS / Loop</div>
-            <div id="mFps" class="v">0 fps</div>
+          <h2>Point at the Parking Bay</h2>
+          <p>Mount your phone facing the ArUco guide marker and black tape square.</p>
+          <div class="empty-actions">
+            <button id="btnStartCamera" class="btn-soft primary" type="button">Enable Camera</button>
+            <button id="btnStartSim" class="btn-soft" type="button">Try Demo</button>
           </div>
         </div>
 
-        <div class="wheel-grid">
-          <div class="metric">
-            <div class="k">Left ESP32 (Master)</div>
-            <div id="mLeftEsp" class="v">PWM 0 / 0 &bull; Enc 0 / 0</div>
+        <!-- Minimal Floating Status Overlays -->
+        <div id="hudOverlay" class="hud-overlay hidden">
+          <span id="hudPhase" class="hud-pill">Ready</span>
+          <span id="hudDistance" class="hud-pill">Searching…</span>
+        </div>
+      </div>
+
+      <!-- 3-Step Visual Progress -->
+      <div class="stepper" aria-label="Parking progress">
+        <div id="stepLocate" class="step">
+          <span class="step-num">1</span>
+          <span>Locate</span>
+        </div>
+        <div id="stepAlign" class="step">
+          <span class="step-num">2</span>
+          <span>Align</span>
+        </div>
+        <div id="stepPark" class="step">
+          <span class="step-num">3</span>
+          <span>Parked</span>
+        </div>
+      </div>
+    </section>
+
+    <!-- Essential Parking Controls -->
+    <section class="controls-card" aria-label="Parking controls">
+      <div class="control-group">
+        <div class="control-label">
+          <span>Approach Direction</span>
+          <span id="lblApproachSummary">Center of marker</span>
+        </div>
+        <div class="segmented" role="group" aria-label="Approach direction">
+          <button class="seg-btn" type="button" data-dir="left">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 12H5"></path><path d="m12 19-7-7 7-7"></path></svg>
+            Left
+          </button>
+          <button class="seg-btn active" type="button" data-dir="front">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 19V5"></path><path d="m5 12 7-7 7 7"></path></svg>
+            Center
+          </button>
+          <button class="seg-btn" type="button" data-dir="right">
+            Right
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"></path><path d="m12 5 7 7-7 7"></path></svg>
+          </button>
+        </div>
+      </div>
+
+      <div class="control-group">
+        <div class="control-label">
+          <span>Parking Precision</span>
+          <span id="lblFitSummary">Balanced fit</span>
+        </div>
+        <div class="segmented" role="group" aria-label="Parking precision">
+          <button class="seg-btn" type="button" data-fit="forgiving">Quick</button>
+          <button class="seg-btn active" type="button" data-fit="balanced">Balanced</button>
+          <button class="seg-btn" type="button" data-fit="strict">Precise</button>
+        </div>
+      </div>
+
+      <div class="cta-row">
+        <button id="btnMainAction" class="btn-cta" type="button">
+          <svg id="ctaIconPlay" width="20" height="20" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><polygon points="6 4 20 12 6 20 6 4"></polygon></svg>
+          <svg id="ctaIconStop" class="hidden" width="20" height="20" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><rect x="5" y="5" width="14" height="14" rx="2"></rect></svg>
+          <span id="ctaLabel">Start Auto Park</span>
+        </button>
+        <button id="btnResetDemo" class="icon-btn hidden" type="button" aria-label="Reset demo position" title="Reset Demo">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"></path>
+            <path d="M3 3v5h5"></path>
+          </svg>
+        </button>
+      </div>
+
+      <p id="statusCaption" class="status-caption">Connect to KENNY-Park-AP Wi-Fi or tap Try Demo.</p>
+    </section>
+  </main>
+
+  <!-- Slide-Over Settings Sheet (Kept out of the way until needed) -->
+  <div id="settingsBackdrop" class="sheet-backdrop" role="dialog" aria-modal="true" aria-labelledby="settingsTitle">
+    <div class="sheet">
+      <div class="sheet-header">
+        <h2 id="settingsTitle">Parking Settings</h2>
+        <button id="btnCloseSettings" class="icon-btn" type="button" aria-label="Close settings">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M18 6 6 18"></path>
+            <path d="m6 6 12 12"></path>
+          </svg>
+        </button>
+      </div>
+
+      <!-- Robot Connection -->
+      <div class="sheet-section">
+        <div class="field-row">
+          <div class="field">
+            <label for="espUrl">Robot Address</label>
+            <input id="espUrl" type="text" value="http://192.168.4.1">
           </div>
-          <div class="metric">
-            <div class="k">Right ESP32 (Slave)</div>
-            <div id="mRightEsp" class="v">PWM 0 / 0 &bull; Enc 0 / 0</div>
+          <div class="field">
+            <label for="connMode">Mode</label>
+            <select id="connMode">
+              <option value="esp32">Real Robot (Wi-Fi)</option>
+              <option value="mock">Demo Mode</option>
+            </select>
           </div>
         </div>
-      </section>
-
-      <!-- Right Column: Controls, Connection, Calibration -->
-      <section class="card">
-        <button id="btnEstop" class="btn-danger estop-btn">Emergency Stop &amp; Disarm</button>
-
-        <div class="tabs">
-          <button class="tab-btn active" data-tab="auto">Auto Park</button>
-          <button class="tab-btn" data-tab="manual">Manual</button>
-          <button class="tab-btn" data-tab="tuning">CV &amp; Fit</button>
+        <div class="empty-actions" style="justify-content:flex-start;">
+          <button id="btnSwitchCamera" class="btn-soft" type="button">Use Camera</button>
+          <button id="btnSwitchDemo" class="btn-soft" type="button">Use Demo</button>
+          <button id="btnStopFeed" class="btn-soft" type="button">Turn Off Feed</button>
         </div>
+      </div>
 
-        <!-- TAB 1: AUTO PARK -->
-        <div id="tab-auto" class="tab-panel active">
-          <div class="field-grid">
-            <div class="field">
-              <label for="espUrl">Master ESP32 API URL</label>
-              <input id="espUrl" type="text" value="http://192.168.4.1">
-            </div>
-            <div class="field">
-              <label for="connMode">Robot Backend</label>
-              <select id="connMode">
-                <option value="esp32">Real ESP32 Wi-Fi API</option>
-                <option value="mock">Built-in Mock ESP32</option>
-              </select>
-            </div>
+      <!-- Marker & Bay Setup -->
+      <div class="sheet-section">
+        <div class="field-row">
+          <div class="field">
+            <label for="targetMarkerId">ArUco Marker ID</label>
+            <input id="targetMarkerId" type="number" value="0" min="-1" max="999">
           </div>
-
-          <div class="btn-row">
-            <button id="btnConnect">Test / Connect</button>
-            <button id="btnArm" class="btn-ok">Arm Motors</button>
-            <button id="btnAutoPark" class="btn-primary">Start Auto Park</button>
-            <button id="btnResetSim" style="display:none;">Reset Sim Pose</button>
-          </div>
-
-          <div class="field-grid">
-            <div class="field">
-              <label for="arucoDir">ArUco Approach Direction</label>
-              <select id="arucoDir">
-                <option value="front">Straight Front (Center)</option>
-                <option value="left">Approach Left of Marker</option>
-                <option value="right">Approach Right of Marker</option>
-                <option value="custom">Custom Offset</option>
-              </select>
-            </div>
-            <div class="field">
-              <label for="perfProfile">Model Performance Fit</label>
-              <select id="perfProfile">
-                <option value="balanced">Balanced (Recommended)</option>
-                <option value="strict">Strict / High Precision</option>
-                <option value="forgiving">Forgiving / Fast Park</option>
-              </select>
-            </div>
-          </div>
-
-          <div class="field-grid">
-            <div class="field">
-              <label for="targetMarkerId">Target ArUco ID (-1 = any)</label>
-              <input id="targetMarkerId" type="number" value="0" min="-1" max="999">
-            </div>
-            <div class="field">
-              <label for="targetDistCm">Target Park Dist (cm)</label>
-              <input id="targetDistCm" type="number" value="35" min="10" max="200">
-            </div>
-          </div>
-
-          <div class="small-note" id="parkGuidanceNote">
-            ArUco guides robot direction and distance to the bay; black electrical tape guides final lateral and heading alignment.
+          <div class="field">
+            <label for="targetDistCm">Park Distance (cm)</label>
+            <input id="targetDistCm" type="number" value="35" min="10" max="200">
           </div>
         </div>
+        <div class="field-row">
+          <div class="field">
+            <label for="markerSizeCm">Marker Width (cm)</label>
+            <input id="markerSizeCm" type="number" value="10" min="2" max="50" step="0.5">
+          </div>
+          <div class="field">
+            <label for="arucoDict">Dictionary</label>
+            <select id="arucoDict">
+              <option value="4,50" selected>4×4 (50)</option>
+              <option value="4,100">4×4 (100)</option>
+              <option value="5,100">5×5 (100)</option>
+              <option value="6,100">6×6 (100)</option>
+            </select>
+          </div>
+        </div>
+      </div>
 
-        <!-- TAB 2: MANUAL DRIVE -->
-        <div id="tab-manual" class="tab-panel">
-          <div class="small-note">Hold any direction button while armed to verify Left (Master) and Right (Slave) ESP32 motor response.</div>
-          <div class="dpad">
+      <!-- Collapsible Calibration -->
+      <details class="accordion">
+        <summary>
+          <span>Camera &amp; Tape Calibration</span>
+          <span style="color:var(--text-muted);font-size:12px;">Adjust</span>
+        </summary>
+        <div class="accordion-body">
+          <div class="field">
+            <label>Camera Focal Length <span id="lblFocal">580</span></label>
+            <input id="focalPx" type="range" min="250" max="1200" value="580">
+          </div>
+          <div class="field">
+            <label>Black Tape Darkness <span id="lblTapeThresh">85</span></label>
+            <input id="tapeThresh" type="range" min="30" max="150" value="85">
+          </div>
+          <div class="field">
+            <label>Motor Speed Limit (PWM) <span id="lblMaxPwm">140</span></label>
+            <input id="maxPwmSlider" type="range" min="60" max="255" value="140">
+          </div>
+          <button id="btnApplyPwm" class="btn-soft" type="button">Apply Speed Limit</button>
+        </div>
+      </details>
+
+      <!-- Collapsible Manual Reposition -->
+      <details class="accordion">
+        <summary>
+          <span>Manual Reposition</span>
+          <span style="color:var(--text-muted);font-size:12px;">Drive</span>
+        </summary>
+        <div class="accordion-body">
+          <div class="dpad" aria-label="Manual drive pad">
             <div></div>
-            <button id="padFwd" data-v="0.65" data-w="0">&uarr;</button>
+            <button type="button" data-v="0.55" data-w="0" aria-label="Drive forward">
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5"></path><path d="m5 12 7-7 7 7"></path></svg>
+            </button>
             <div></div>
-            <button id="padLeft" data-v="0" data-w="0.65">&larr;</button>
-            <button id="padZero" data-v="0" data-w="0">&bull;</button>
-            <button id="padRight" data-v="0" data-w="-0.65">&rarr;</button>
+            <button type="button" data-v="0" data-w="0.55" aria-label="Turn left">
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M19 12H5"></path><path d="m12 19-7-7 7-7"></path></svg>
+            </button>
+            <button type="button" data-v="0" data-w="0" aria-label="Stop">
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="6" width="12" height="12" rx="2"></rect></svg>
+            </button>
+            <button type="button" data-v="0" data-w="-0.55" aria-label="Turn right">
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14"></path><path d="m12 5 7 7-7 7"></path></svg>
+            </button>
             <div></div>
-            <button id="padRev" data-v="-0.65" data-w="0">&darr;</button>
+            <button type="button" data-v="-0.55" data-w="0" aria-label="Drive backward">
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14"></path><path d="m19 12-7 7-7-7"></path></svg>
+            </button>
             <div></div>
-          </div>
-          <div class="field-grid">
-            <div class="field">
-              <label>Max PWM Cap <span id="lblMaxPwm">140</span></label>
-              <input id="maxPwmSlider" type="range" min="60" max="255" value="140">
-            </div>
-            <div class="field">
-              <label>Manual Speed Scale <span id="lblManScale">65%</span></label>
-              <input id="manScaleSlider" type="range" min="20" max="100" value="65">
-            </div>
-          </div>
-          <div class="btn-row">
-            <button id="btnApplyPwm">Send Max PWM to Both ESP32s</button>
-            <button id="btnZeroEnc">Zero Encoders</button>
           </div>
         </div>
-
-        <!-- TAB 3: CALIBRATION & MODEL TUNING -->
-        <div id="tab-tuning" class="tab-panel">
-          <div class="field-grid">
-            <div class="field">
-              <label for="arucoDict">ArUco Dictionary</label>
-              <select id="arucoDict">
-                <option value="4,50" selected>DICT_4X4_50</option>
-                <option value="4,100">DICT_4X4_100</option>
-                <option value="4,250">DICT_4X4_250</option>
-                <option value="5,100">DICT_5X5_100</option>
-                <option value="6,100">DICT_6X6_100</option>
-              </select>
-            </div>
-            <div class="field">
-              <label for="markerSizeCm">ArUco Size (cm)</label>
-              <input id="markerSizeCm" type="number" value="10" min="2" max="50" step="0.5">
-            </div>
-          </div>
-
-          <div class="field-grid">
-            <div class="field">
-              <label>Focal Length (px) <span id="lblFocal">580</span></label>
-              <input id="focalPx" type="range" min="250" max="1200" value="580">
-            </div>
-            <div class="field">
-              <label>Custom Approach Offset <span id="lblOffset">0.00</span></label>
-              <input id="customOffset" type="range" min="-0.45" max="0.45" step="0.05" value="0">
-            </div>
-          </div>
-
-          <div class="field-grid">
-            <div class="field">
-              <label>Tape Darkness Cap <span id="lblTapeThresh">85</span></label>
-              <input id="tapeThresh" type="range" min="30" max="150" value="85">
-            </div>
-            <div class="field">
-              <label>Tape Contrast Margin <span id="lblTapeMargin">35</span></label>
-              <input id="tapeMargin" type="range" min="10" max="80" value="35">
-            </div>
-          </div>
-
-          <div class="field-grid">
-            <div class="field">
-              <label>Dist Tolerance (cm) <span id="lblDistTol">4.5</span></label>
-              <input id="distTolCm" type="range" min="1.5" max="15" step="0.5" value="4.5">
-            </div>
-            <div class="field">
-              <label>Lateral Tolerance <span id="lblLatTol">10%</span></label>
-              <input id="latTol" type="range" min="3" max="25" step="1" value="10">
-            </div>
-          </div>
-
-          <div class="field-grid">
-            <div class="field">
-              <label>Angle Tolerance (deg) <span id="lblAngTol">6&deg;</span></label>
-              <input id="angTolDeg" type="range" min="2" max="18" step="1" value="6">
-            </div>
-            <div class="field">
-              <label>Creep Park Speed <span id="lblCreep">0.30</span></label>
-              <input id="creepSpeed" type="range" min="0.15" max="0.60" step="0.05" value="0.30">
-            </div>
-          </div>
-        </div>
-
-        <div id="eventLog" class="log-box">Ready. Connect to Master ESP32 (192.168.4.1) or switch to Built-in Mock ESP32 + Simulator.</div>
-      </section>
+      </details>
     </div>
   </div>
 
