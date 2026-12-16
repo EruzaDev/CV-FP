@@ -1,0 +1,13 @@
+{
+  "appId": "com.cvfp.kennypark",
+  "appName": "ParkPilot",
+  "webDir": "app",
+  "server": {
+    "androidScheme": "http",
+    "cleartext": true
+  },
+  "android": {
+    "allowMixedContent": true,
+    "backgroundColor": "#f4f7fb"
+  }
+}
