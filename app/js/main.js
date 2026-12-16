@@ -257,10 +257,10 @@ function renderSimulatorFrame(cfg) {
   const H = workCanvas.height;
   const focal = cfg.focalPx || 580;
 
-  workCtx.fillStyle = '#e2e8f0';
+  workCtx.fillStyle = '#fce7f3';
   workCtx.fillRect(0, 0, W, H * 0.44);
   const floorGrad = workCtx.createLinearGradient(0, H * 0.44, 0, H);
-  floorGrad.addColorStop(0, '#f1f5f9');
+  floorGrad.addColorStop(0, '#fdf2f8');
   floorGrad.addColorStop(1, '#ffffff');
   workCtx.fillStyle = floorGrad;
   workCtx.fillRect(0, H * 0.44, W, H * 0.56);
@@ -368,7 +368,7 @@ function drawCleanGuides(aruco, tape, W, H) {
     const { leftX, rightX, barLeftPt, barRightPt } = tape.bounds;
     const { y0, y1 } = tape.roi;
     const aligned = Math.abs(tape.lateralError) <= 0.12 && Math.abs(tape.angleErrorDeg) <= 7;
-    ctx.strokeStyle = aligned ? 'rgba(5, 150, 105, 0.9)' : 'rgba(37, 99, 235, 0.85)';
+    ctx.strokeStyle = aligned ? 'rgba(5, 150, 105, 0.9)' : 'rgba(219, 39, 119, 0.88)';
     ctx.lineWidth = 3;
     ctx.lineCap = 'round';
 
