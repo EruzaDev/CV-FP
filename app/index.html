@@ -1,0 +1,258 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+  <title>Kenny CV Autonomous Parking</title>
+  <link rel="stylesheet" href="./styles.css">
+  <!-- Offline vendored js-aruco2 + dictionaries (copied from Kenny) -->
+  <script src="./vendor/cv.js"></script>
+  <script src="./vendor/aruco.js"></script>
+  <script src="./vendor/aruco_4x4_1000.js"></script>
+  <script src="./vendor/aruco_5x5_1000.js"></script>
+  <script src="./vendor/aruco_6x6_1000.js"></script>
+</head>
+<body>
+  <div class="app-shell">
+    <header class="topbar">
+      <div class="brand">
+        <h1>Kenny CV Autonomous Parking</h1>
+        <span>Dual-ESP32 Wi-Fi API &bull; ArUco Distance + Black Electrical Tape Alignment</span>
+      </div>
+      <div class="pill-row">
+        <span id="pillMaster" class="pill">Master: Disconnected</span>
+        <span id="pillSlave" class="pill">Slave: Offline</span>
+        <span id="pillArmed" class="pill">Disarmed</span>
+        <span id="pillState" class="pill accent">IDLE</span>
+      </div>
+    </header>
+
+    <div class="main-grid">
+      <!-- Left Column: Live CV Camera / Simulator + Telemetry -->
+      <section class="card">
+        <h2>Vision Feed &amp; CV Overlays</h2>
+        <div class="viewport-wrap">
+          <video id="cameraVideo" playsinline muted></video>
+          <canvas id="cvCanvas" width="640" height="480"></canvas>
+          <div id="hudState" class="hud-badge">STATE: IDLE</div>
+          <div id="hudScore" class="hud-score">PARK SCORE: --%</div>
+        </div>
+
+        <div class="btn-row">
+          <button id="btnStartCamera" class="btn-primary">Start Rear Camera</button>
+          <button id="btnStartSim" class="btn-warn">Start Simulator</button>
+          <button id="btnStopSource" disabled>Stop Feed</button>
+          <label class="file-btn" for="photoInput">Scan Photo</label>
+          <input id="photoInput" type="file" accept="image/*" capture="environment">
+        </div>
+
+        <div class="metrics-grid">
+          <div class="metric">
+            <div class="k">ArUco ID / Dist</div>
+            <div id="mAruco" class="v">None</div>
+          </div>
+          <div class="metric">
+            <div class="k">ArUco Bearing / Yaw</div>
+            <div id="mBearing" class="v">--</div>
+          </div>
+          <div class="metric">
+            <div class="k">Tape Box Align</div>
+            <div id="mTape" class="v">Searching</div>
+          </div>
+          <div class="metric">
+            <div class="k">Tape Angle / Bar Y</div>
+            <div id="mTapeAngle" class="v">--</div>
+          </div>
+          <div class="metric">
+            <div class="k">Command (v, w)</div>
+            <div id="mCmd" class="v">0.00, 0.00</div>
+          </div>
+          <div class="metric">
+            <div class="k">FPS / Loop</div>
+            <div id="mFps" class="v">0 fps</div>
+          </div>
+        </div>
+
+        <div class="wheel-grid">
+          <div class="metric">
+            <div class="k">Left ESP32 (Master)</div>
+            <div id="mLeftEsp" class="v">PWM 0 / 0 &bull; Enc 0 / 0</div>
+          </div>
+          <div class="metric">
+            <div class="k">Right ESP32 (Slave)</div>
+            <div id="mRightEsp" class="v">PWM 0 / 0 &bull; Enc 0 / 0</div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Right Column: Controls, Connection, Calibration -->
+      <section class="card">
+        <button id="btnEstop" class="btn-danger estop-btn">Emergency Stop &amp; Disarm</button>
+
+        <div class="tabs">
+          <button class="tab-btn active" data-tab="auto">Auto Park</button>
+          <button class="tab-btn" data-tab="manual">Manual</button>
+          <button class="tab-btn" data-tab="tuning">CV &amp; Fit</button>
+        </div>
+
+        <!-- TAB 1: AUTO PARK -->
+        <div id="tab-auto" class="tab-panel active">
+          <div class="field-grid">
+            <div class="field">
+              <label for="espUrl">Master ESP32 API URL</label>
+              <input id="espUrl" type="text" value="http://192.168.4.1">
+            </div>
+            <div class="field">
+              <label for="connMode">Robot Backend</label>
+              <select id="connMode">
+                <option value="esp32">Real ESP32 Wi-Fi API</option>
+                <option value="mock">Built-in Mock ESP32</option>
+              </select>
+            </div>
+          </div>
+
+          <div class="btn-row">
+            <button id="btnConnect">Test / Connect</button>
+            <button id="btnArm" class="btn-ok">Arm Motors</button>
+            <button id="btnAutoPark" class="btn-primary">Start Auto Park</button>
+            <button id="btnResetSim" style="display:none;">Reset Sim Pose</button>
+          </div>
+
+          <div class="field-grid">
+            <div class="field">
+              <label for="arucoDir">ArUco Approach Direction</label>
+              <select id="arucoDir">
+                <option value="front">Straight Front (Center)</option>
+                <option value="left">Approach Left of Marker</option>
+                <option value="right">Approach Right of Marker</option>
+                <option value="custom">Custom Offset</option>
+              </select>
+            </div>
+            <div class="field">
+              <label for="perfProfile">Model Performance Fit</label>
+              <select id="perfProfile">
+                <option value="balanced">Balanced (Recommended)</option>
+                <option value="strict">Strict / High Precision</option>
+                <option value="forgiving">Forgiving / Fast Park</option>
+              </select>
+            </div>
+          </div>
+
+          <div class="field-grid">
+            <div class="field">
+              <label for="targetMarkerId">Target ArUco ID (-1 = any)</label>
+              <input id="targetMarkerId" type="number" value="0" min="-1" max="999">
+            </div>
+            <div class="field">
+              <label for="targetDistCm">Target Park Dist (cm)</label>
+              <input id="targetDistCm" type="number" value="35" min="10" max="200">
+            </div>
+          </div>
+
+          <div class="small-note" id="parkGuidanceNote">
+            ArUco guides robot direction and distance to the bay; black electrical tape guides final lateral and heading alignment.
+          </div>
+        </div>
+
+        <!-- TAB 2: MANUAL DRIVE -->
+        <div id="tab-manual" class="tab-panel">
+          <div class="small-note">Hold any direction button while armed to verify Left (Master) and Right (Slave) ESP32 motor response.</div>
+          <div class="dpad">
+            <div></div>
+            <button id="padFwd" data-v="0.65" data-w="0">&uarr;</button>
+            <div></div>
+            <button id="padLeft" data-v="0" data-w="0.65">&larr;</button>
+            <button id="padZero" data-v="0" data-w="0">&bull;</button>
+            <button id="padRight" data-v="0" data-w="-0.65">&rarr;</button>
+            <div></div>
+            <button id="padRev" data-v="-0.65" data-w="0">&darr;</button>
+            <div></div>
+          </div>
+          <div class="field-grid">
+            <div class="field">
+              <label>Max PWM Cap <span id="lblMaxPwm">140</span></label>
+              <input id="maxPwmSlider" type="range" min="60" max="255" value="140">
+            </div>
+            <div class="field">
+              <label>Manual Speed Scale <span id="lblManScale">65%</span></label>
+              <input id="manScaleSlider" type="range" min="20" max="100" value="65">
+            </div>
+          </div>
+          <div class="btn-row">
+            <button id="btnApplyPwm">Send Max PWM to Both ESP32s</button>
+            <button id="btnZeroEnc">Zero Encoders</button>
+          </div>
+        </div>
+
+        <!-- TAB 3: CALIBRATION & MODEL TUNING -->
+        <div id="tab-tuning" class="tab-panel">
+          <div class="field-grid">
+            <div class="field">
+              <label for="arucoDict">ArUco Dictionary</label>
+              <select id="arucoDict">
+                <option value="4,50" selected>DICT_4X4_50</option>
+                <option value="4,100">DICT_4X4_100</option>
+                <option value="4,250">DICT_4X4_250</option>
+                <option value="5,100">DICT_5X5_100</option>
+                <option value="6,100">DICT_6X6_100</option>
+              </select>
+            </div>
+            <div class="field">
+              <label for="markerSizeCm">ArUco Size (cm)</label>
+              <input id="markerSizeCm" type="number" value="10" min="2" max="50" step="0.5">
+            </div>
+          </div>
+
+          <div class="field-grid">
+            <div class="field">
+              <label>Focal Length (px) <span id="lblFocal">580</span></label>
+              <input id="focalPx" type="range" min="250" max="1200" value="580">
+            </div>
+            <div class="field">
+              <label>Custom Approach Offset <span id="lblOffset">0.00</span></label>
+              <input id="customOffset" type="range" min="-0.45" max="0.45" step="0.05" value="0">
+            </div>
+          </div>
+
+          <div class="field-grid">
+            <div class="field">
+              <label>Tape Darkness Cap <span id="lblTapeThresh">85</span></label>
+              <input id="tapeThresh" type="range" min="30" max="150" value="85">
+            </div>
+            <div class="field">
+              <label>Tape Contrast Margin <span id="lblTapeMargin">35</span></label>
+              <input id="tapeMargin" type="range" min="10" max="80" value="35">
+            </div>
+          </div>
+
+          <div class="field-grid">
+            <div class="field">
+              <label>Dist Tolerance (cm) <span id="lblDistTol">4.5</span></label>
+              <input id="distTolCm" type="range" min="1.5" max="15" step="0.5" value="4.5">
+            </div>
+            <div class="field">
+              <label>Lateral Tolerance <span id="lblLatTol">10%</span></label>
+              <input id="latTol" type="range" min="3" max="25" step="1" value="10">
+            </div>
+          </div>
+
+          <div class="field-grid">
+            <div class="field">
+              <label>Angle Tolerance (deg) <span id="lblAngTol">6&deg;</span></label>
+              <input id="angTolDeg" type="range" min="2" max="18" step="1" value="6">
+            </div>
+            <div class="field">
+              <label>Creep Park Speed <span id="lblCreep">0.30</span></label>
+              <input id="creepSpeed" type="range" min="0.15" max="0.60" step="0.05" value="0.30">
+            </div>
+          </div>
+        </div>
+
+        <div id="eventLog" class="log-box">Ready. Connect to Master ESP32 (192.168.4.1) or switch to Built-in Mock ESP32 + Simulator.</div>
+      </section>
+    </div>
+  </div>
+
+  <script type="module" src="./js/main.js"></script>
+</body>
+</html>
