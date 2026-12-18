@@ -84,7 +84,7 @@ export class ParkingController {
     }
 
     const profile = PERFORMANCE_PROFILES[cfg.perfProfile] || PERFORMANCE_PROFILES.balanced;
-    const targetDistCm = Math.max(10, Number(cfg.targetDistCm) || 35);
+    const targetDistCm = Math.max(3, Number(cfg.targetDistCm) || 5);
     const distTolCm = Number(cfg.distTolCm) || profile.distTolCm;
     const latTol = Number(cfg.latTol) || profile.latTol;
     const angTolDeg = Number(cfg.angTolDeg) || profile.angTolDeg;
@@ -92,7 +92,7 @@ export class ParkingController {
     const approachSpeed = profile.approachSpeed;
     const holdFrames = profile.holdFrames;
 
-    // Handoff zone: switch from pure ArUco approach to tape-assisted alignment when within targetDist + 35cm
+    // Handoff zone: enter tape-first alignment as soon as black tape is seen or within targetDist + 35cm
     const handoffDistCm = targetDistCm + 35;
 
     const hasAruco = Boolean(aruco && aruco.detected);
@@ -116,14 +116,18 @@ export class ParkingController {
     let w = 0;
 
     if (this.state === 'SEARCH_ARUCO') {
-      if (hasAruco) {
+      if (hasAruco || hasTape) {
         this.lockCount++;
         v = 0;
         w = 0;
-        this.lastReason = `Locking ArUco ID ${aruco.id} (${this.lockCount}/3)`;
-        if (this.lockCount >= 3) {
-          this.state = 'APPROACH_ARUCO';
-          this.lastReason = `Approaching ArUco ID ${aruco.id}`;
+        this.lastReason = hasTape
+          ? `Locking tape bay (${this.lockCount}/2)`
+          : `Locking ArUco guide ID ${aruco.id} (${this.lockCount}/2)`;
+        if (this.lockCount >= 2) {
+          this.state = hasTape ? 'ALIGN_TAPE' : 'APPROACH_ARUCO';
+          this.lastReason = hasTape
+            ? 'Tape line detected — aligning to fit bay'
+            : `Following ArUco guide ID ${aruco.id} toward ${targetDistCm} cm front`;
         }
       } else {
         this.lockCount = 0;
@@ -144,11 +148,13 @@ export class ParkingController {
         const turnPenalty = Math.max(0.25, 1.0 - Math.abs(aruco.bearingError) * 1.1);
         const speedMag = clamp(distErr / 50, -0.35, 1.0) * approachSpeed * turnPenalty;
         v = Math.abs(distErr) < distTolCm ? 0 : speedMag;
-        this.lastReason = `ArUco ${aruco.distanceCm.toFixed(1)} cm -> target ${targetDistCm} cm`;
+        this.lastReason = `ArUco guide ${aruco.distanceCm.toFixed(1)} cm -> ${targetDistCm} cm front`;
 
-        if (aruco.distanceCm <= handoffDistCm) {
+        if (hasTape || aruco.distanceCm <= handoffDistCm) {
           this.state = 'ALIGN_TAPE';
-          this.lastReason = 'Entering black-tape alignment zone';
+          this.lastReason = hasTape
+            ? 'Black tape detected — line is now main decision maker'
+            : 'Entering black-tape alignment zone';
         }
       }
     } else if (this.state === 'ALIGN_TAPE') {
@@ -158,32 +164,32 @@ export class ParkingController {
           this.lastReason = 'Lost both ArUco and black tape';
         }
       } else {
-        // Fuse ArUco bearing + tape lateral centering + tape tilt heading
+        // Line is the MAIN decision maker; ArUco acts only as a gentle guide + 5 cm front distance ruler
         const latErr = hasTape ? tape.lateralError : (hasAruco ? aruco.bearingError : 0);
         const angErrNorm = hasTape ? clamp(tape.angleErrorDeg / 25, -1, 1) : 0;
         const arucoBear = hasAruco ? aruco.bearingError : 0;
 
-        // Weighted steering: tape dominates when strongly detected
-        const tapeWeight = hasTape ? clamp(tape.confidence, 0.35, 0.85) : 0;
+        const hasBothBorders = hasTape && tape.leftX !== null && tape.rightX !== null;
+        const tapeWeight = hasTape ? (hasBothBorders ? 0.92 : clamp(tape.confidence + 0.25, 0.70, 0.90)) : 0;
         const combinedLat = tapeWeight * latErr + (1 - tapeWeight) * arucoBear;
-        w = clamp(-(1.2 * combinedLat + 0.55 * angErrNorm), -0.55, 0.55);
+        w = clamp(-(1.3 * combinedLat + 0.60 * angErrNorm), -0.55, 0.55);
 
-        const distErr = hasAruco ? (aruco.distanceCm - targetDistCm) : (0.68 - (tape?.frontBarY || 0)) * 30;
-        const alignedEnough = Math.abs(combinedLat) <= latTol * 1.6 && (!hasTape || Math.abs(tape.angleErrorDeg) <= angTolDeg * 1.6);
+        const distErr = hasAruco ? (aruco.distanceCm - targetDistCm) : (0.76 - (tape?.frontBarY || 0)) * 24;
+        const alignedEnough = Math.abs(combinedLat) <= latTol * 1.5 && (!hasTape || Math.abs(tape.angleErrorDeg) <= angTolDeg * 1.5);
 
         if (alignedEnough) {
-          v = clamp(distErr / 25, -0.5, 0.85) * creepSpeed;
+          v = clamp(distErr / 22, -0.45, 0.85) * creepSpeed;
           if (Math.abs(distErr) <= distTolCm * 2.2) {
             this.state = 'FINAL_PARK';
             this.holdCount = 0;
-            this.lastReason = 'Final precision parking inside black tape';
+            this.lastReason = `Final fit inside tape lines (ArUco ${targetDistCm} cm front)`;
           } else {
-            this.lastReason = `Aligning tape (lat ${(combinedLat * 100).toFixed(0)}%, ang ${hasTape ? tape.angleErrorDeg.toFixed(1) : '--'}°)`;
+            this.lastReason = `Line-first fit (lat ${(combinedLat * 100).toFixed(0)}%, ang ${hasTape ? tape.angleErrorDeg.toFixed(1) : '--'}°, ${hasAruco ? aruco.distanceCm.toFixed(0) + 'cm' : 'tape'})`;
           }
         } else {
-          // Prioritize squaring up before creeping deeper
-          v = distErr > distTolCm * 2 ? creepSpeed * 0.35 : 0;
-          this.lastReason = `Squaring to black tape (lat ${(combinedLat * 100).toFixed(0)}%)`;
+          // Prioritize fitting squarely inside the tape lines before creeping to 5 cm front
+          v = distErr > distTolCm * 2.5 ? creepSpeed * 0.25 : 0;
+          this.lastReason = `Squaring to fit black tape (lat ${(combinedLat * 100).toFixed(0)}%, ang ${hasTape ? tape.angleErrorDeg.toFixed(1) : '--'}°)`;
         }
       }
     } else if (this.state === 'FINAL_PARK') {

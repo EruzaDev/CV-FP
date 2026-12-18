@@ -6,7 +6,8 @@
  *  - Listens on UDP port 4210 for commands from Master:
  *      ARM | STOP | DISARM | P <seq> <p0> <p1> | MAXPWM <cap> | ZERO | STATUS
  *  - Drives its side's 2 motors (default Right: M1=front, M2=rear) via L298N
- *  - Sends periodic encoder/PWM telemetry packets ("S ...") back to 192.168.4.1:4210
+ *  - Auto-arms on valid P <seq> <p0> <p1> packets & resets seq on seq==1
+ *  - Sends 10 Hz encoder/PWM telemetry packets ("S ...") back to 192.168.4.1:4210
  *  - Enforces an independent 350 ms watchdog + automatic stop on Wi-Fi drop
  */
 #include <Arduino.h>
@@ -63,6 +64,10 @@ uint32_t lastTelemetryMs = 0;
 uint32_t lastReconnectAttemptMs = 0;
 int curPwm0 = 0;
 int curPwm1 = 0;
+bool wasWifiConnected = false;
+uint32_t rxCmdCount = 0;
+uint32_t txTelemCount = 0;
+uint32_t lastDebugPrintMs = 0;
 
 void applyMotorRaw(uint8_t pinEn, uint8_t pinInA, uint8_t pinInB, int pwm, bool invertDir) {
   if (pwm == 0) {
@@ -121,6 +126,7 @@ void sendTelemetry() {
     udp.print(pkt);
     udp.print("\n");
     udp.endPacket();
+    txTelemCount++;
   }
 }
 
@@ -136,13 +142,16 @@ void handleCommand(char* line) {
   if (strcmp(line, "STOP") == 0 || strcmp(line, "DISARM") == 0) {
     stopAndDisarm();
     sendTelemetry();
+    Serial.println("[CLIENT] RX STOP -> motors=0/0");
     return;
   }
   if (strcmp(line, "ARM") == 0) {
-    armed = true;
-    hasSeq = false;
+    if (!armed) {
+      armed = true;
+      hasSeq = false;
+      applyOutputs(0, 0);
+    }
     lastCmdMs = millis();
-    applyOutputs(0, 0);
     sendTelemetry();
     return;
   }
@@ -173,22 +182,26 @@ void handleCommand(char* line) {
   uint32_t seq = 0;
   int p0 = 0, p1 = 0;
   if (kenny::parsePwmPacket(line, seq, p0, p1)) {
+    if (seq == 1) {
+      hasSeq = false;
+    }
     if (hasSeq && !kenny::newerSeq(seq, lastSeq)) {
       return;
     }
+    armed = true;
     hasSeq = true;
     lastSeq = seq;
     lastCmdMs = millis();
-    if (armed) {
-      applyOutputs(p0, p1);
-    } else {
-      applyOutputs(0, 0);
-    }
+    applyOutputs(p0, p1);
+    sendTelemetry();
+    Serial.printf("[CLIENT] RX PWM seq=%lu -> driving Right motors pwm=%d/%d (cap=%d)\n",
+                  static_cast<unsigned long>(seq), curPwm0, curPwm1, maxPwm);
   }
 }
 
 void startWifi() {
   WiFi.mode(WIFI_STA);
+  WiFi.setAutoReconnect(true);
   WiFi.config(
     IPAddress(SLAVE_IP[0], SLAVE_IP[1], SLAVE_IP[2], SLAVE_IP[3]),
     IPAddress(MASTER_IP[0], MASTER_IP[1], MASTER_IP[2], MASTER_IP[3]),
@@ -234,6 +247,7 @@ void setup() {
   delay(50);
 
   startWifi();
+  lastReconnectAttemptMs = millis();
   udp.begin(kenny::UDP_PORT);
 
   Serial.printf("KENNY SLAVE SIDE READY | Side=%c | Joining=%s | StaticIP=%u.%u.%u.%u | UDP=%u\n",
@@ -245,15 +259,28 @@ void loop() {
   const uint32_t now = millis();
 
   if (WiFi.status() != WL_CONNECTED) {
+    wasWifiConnected = false;
     if (armed) {
       stopAndDisarm();
     }
-    if (static_cast<uint32_t>(now - lastReconnectAttemptMs) >= 2000) {
+    if (static_cast<uint32_t>(now - lastReconnectAttemptMs) >= 8000) {
       lastReconnectAttemptMs = now;
-      WiFi.disconnect();
+      Serial.printf("[CLIENT] Wi-Fi not connected (status=%d), retrying %s...\n",
+                    static_cast<int>(WiFi.status()), AP_SSID);
+      WiFi.disconnect(false);
       startWifi();
     }
     return;
+  }
+
+  if (!wasWifiConnected) {
+    wasWifiConnected = true;
+    udp.stop();
+    udp.begin(kenny::UDP_PORT);
+    Serial.printf("[CLIENT] Wi-Fi CONNECTED! IP=%s RSSI=%d dBm -> Server %s:%u\n",
+                  WiFi.localIP().toString().c_str(), WiFi.RSSI(),
+                  masterIp.toString().c_str(), kenny::UDP_PORT);
+    sendTelemetry();
   }
 
   int pktSize = udp.parsePacket();
@@ -263,6 +290,7 @@ void loop() {
     if (n > 0) {
       buf[n] = '\0';
       masterIp = udp.remoteIP();
+      rxCmdCount++;
       handleCommand(buf);
     }
     pktSize = udp.parsePacket();
@@ -276,5 +304,14 @@ void loop() {
   if (static_cast<uint32_t>(now - lastTelemetryMs) >= TELEMETRY_INTERVAL_MS) {
     lastTelemetryMs = now;
     sendTelemetry();
+  }
+
+  if (static_cast<uint32_t>(now - lastDebugPrintMs) >= 2000) {
+    lastDebugPrintMs = now;
+    Serial.printf("[CLIENT] wifi=OK | ip=%s | rssi=%d | tx_telem=%lu | rx_cmds=%lu | armed=%d | pwm=%d/%d\n",
+                  WiFi.localIP().toString().c_str(), WiFi.RSSI(),
+                  static_cast<unsigned long>(txTelemCount),
+                  static_cast<unsigned long>(rxCmdCount),
+                  armed ? 1 : 0, curPwm0, curPwm1);
   }
 }

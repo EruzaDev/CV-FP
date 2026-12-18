@@ -24,6 +24,7 @@ let cameraStream = null;
 let loopTimer = null;
 let selectedDir = 'front';
 let selectedFit = 'balanced';
+let selectedMotorSide = 'both';
 let manualCmd = { v: 0, w: 0, active: false };
 
 const sim = {
@@ -180,6 +181,7 @@ function stopFeed() {
     cameraStream = null;
   }
   video.srcObject = null;
+  video.classList.remove('live');
   sourceMode = 'none';
   $('viewportEmpty').classList.remove('hidden');
   $('hudOverlay').classList.add('hidden');
@@ -195,10 +197,16 @@ async function startCamera() {
   try {
     cameraStream = await navigator.mediaDevices.getUserMedia({
       audio: false,
-      video: { facingMode: { ideal: 'environment' }, width: { ideal: 640 }, height: { ideal: 480 } },
+      video: {
+        facingMode: { ideal: 'environment' },
+        width: { ideal: 640, max: 640 },
+        height: { ideal: 480, max: 480 },
+        frameRate: { ideal: 30, max: 30 },
+      },
     });
     video.srcObject = cameraStream;
     await video.play();
+    video.classList.add('live');
     sourceMode = 'camera';
     $('viewportEmpty').classList.add('hidden');
     $('hudOverlay').classList.remove('hidden');
@@ -406,14 +414,23 @@ function processFrame() {
   const cfg = getConfig();
   tracker.configure(cfg.bits, cfg.count);
 
+  let cvFocalScale = 1;
   if (sourceMode === 'camera') {
     if (video.readyState < 2 || !video.videoWidth) return;
-    workCanvas.width = 640;
-    workCanvas.height = Math.round((video.videoHeight / video.videoWidth) * 640);
-    workCtx.drawImage(video, 0, 0, workCanvas.width, workCanvas.height);
+    // 320px CV buffer = 4x fewer pixels than 640x480 while <video> renders natively at 60 FPS
+    const targetW = 320;
+    const targetH = Math.round((video.videoHeight / video.videoWidth) * targetW);
+    if (workCanvas.width !== targetW || workCanvas.height !== targetH) {
+      workCanvas.width = targetW;
+      workCanvas.height = targetH;
+    }
+    workCtx.drawImage(video, 0, 0, targetW, targetH);
+    cvFocalScale = targetW / 640;
   } else if (sourceMode === 'sim') {
-    workCanvas.width = 640;
-    workCanvas.height = 480;
+    if (workCanvas.width !== 640 || workCanvas.height !== 480) {
+      workCanvas.width = 640;
+      workCanvas.height = 480;
+    }
     renderSimulatorFrame(cfg);
   } else {
     return;
@@ -421,14 +438,20 @@ function processFrame() {
 
   const W = workCanvas.width;
   const H = workCanvas.height;
-  canvas.width = W;
-  canvas.height = H;
+  if (canvas.width !== W || canvas.height !== H) {
+    canvas.width = W;
+    canvas.height = H;
+  }
 
   const imageData = workCtx.getImageData(0, 0, W, H);
-  const aruco = tracker.detect(imageData, cfg);
-  const tape = tapeDetector.detect(imageData, cfg);
+  const cvCfg = cvFocalScale === 1 ? cfg : { ...cfg, focalPx: cfg.focalPx * cvFocalScale };
+  const aruco = tracker.detect(imageData, cvCfg);
+  const tape = tapeDetector.detect(imageData, cvCfg);
 
-  ctx.drawImage(workCanvas, 0, 0);
+  ctx.clearRect(0, 0, W, H);
+  if (sourceMode === 'sim') {
+    ctx.drawImage(workCanvas, 0, 0);
+  }
   drawCleanGuides(aruco, tape, W, H);
 
   let cmdV = 0;
@@ -492,7 +515,7 @@ function scheduleLoop() {
   } catch {
     // Keep camera loop resilient
   }
-  loopTimer = setTimeout(scheduleLoop, 65);
+  loopTimer = setTimeout(scheduleLoop, sourceMode === 'camera' ? 90 : 65);
 }
 
 // --- UI Wiring ---
@@ -584,6 +607,15 @@ $('btnStopFeed').addEventListener('click', () => {
 $('focalPx').addEventListener('input', () => ($('lblFocal').textContent = $('focalPx').value));
 $('tapeThresh').addEventListener('input', () => ($('lblTapeThresh').textContent = $('tapeThresh').value));
 $('maxPwmSlider').addEventListener('input', () => ($('lblMaxPwm').textContent = $('maxPwmSlider').value));
+$('maxPwmSlider').addEventListener('change', async () => {
+  syncEspConfig();
+  try {
+    const res = await esp.setConfig({ maxPwm: Number($('maxPwmSlider').value) });
+    setCaption(`Motor speed limit updated to ${res.max_pwm}.`);
+  } catch {
+    // Ignore when offline
+  }
+});
 
 $('btnApplyPwm').addEventListener('click', async () => {
   syncEspConfig();
@@ -593,6 +625,14 @@ $('btnApplyPwm').addEventListener('click', async () => {
   } catch {
     setCaption('Could not reach robot to update speed limit.');
   }
+});
+
+// Motor side selector for manual testing (Left ESP1 / Both / Right ESP2)
+document.querySelectorAll('[data-motor-side]').forEach((btn) => {
+  btn.addEventListener('click', () => {
+    selectedMotorSide = btn.dataset.motorSide;
+    document.querySelectorAll('[data-motor-side]').forEach((b) => b.classList.toggle('active', b === btn));
+  });
 });
 
 // Simple Manual Pad inside Settings
@@ -608,17 +648,19 @@ document.querySelectorAll('.dpad button').forEach((btn) => {
         return;
       }
     }
-    manualCmd = {
-      v: Number(btn.dataset.v) || 0,
-      w: Number(btn.dataset.w) || 0,
-      active: true,
-    };
-    esp.drive(manualCmd.v, manualCmd.w).catch(() => {});
+    let v = Number(btn.dataset.v) || 0;
+    let w = Number(btn.dataset.w) || 0;
+    if (selectedMotorSide !== 'both' && v === 0 && w !== 0) {
+      v = w > 0 ? 0.55 : -0.55;
+      w = 0;
+    }
+    manualCmd = { v, w, active: true };
+    esp.drive(manualCmd.v, manualCmd.w, { side: selectedMotorSide }).catch(() => {});
   };
   const endMove = (ev) => {
     ev.preventDefault();
     manualCmd = { v: 0, w: 0, active: false };
-    if (esp.armed) esp.drive(0, 0).catch(() => {});
+    if (esp.armed) esp.drive(0, 0, { side: selectedMotorSide }).catch(() => {});
   };
   btn.addEventListener('pointerdown', startMove);
   btn.addEventListener('pointerup', endMove);
@@ -639,7 +681,7 @@ window.addEventListener('pagehide', () => {
 // Heartbeat if manually armed without camera loop
 setInterval(() => {
   if (esp.armed && sourceMode === 'none') {
-    esp.drive(manualCmd.active ? manualCmd.v : 0, manualCmd.active ? manualCmd.w : 0).catch(() => {});
+    esp.drive(manualCmd.active ? manualCmd.v : 0, manualCmd.active ? manualCmd.w : 0, { side: selectedMotorSide }).catch(() => {});
   }
 }, 100);
 

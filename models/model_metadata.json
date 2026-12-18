@@ -1,0 +1,112 @@
+{
+  "project": "ParkPilot (CV-FP)",
+  "model_arch": "mobilenet_v3_small",
+  "num_parameters": 1527081,
+  "checkpoint_size_mb": 5.95,
+  "torchscript_size_mb": 6.23,
+  "input_size": [
+    3,
+    160,
+    160
+  ],
+  "normalize": {
+    "mean": [
+      0.485,
+      0.456,
+      0.406
+    ],
+    "std": [
+      0.229,
+      0.224,
+      0.225
+    ]
+  },
+  "classes": [
+    "far_left",
+    "far_mid",
+    "far_right",
+    "moderate_left",
+    "moderate_mid",
+    "moderate_right",
+    "near_left",
+    "near_mid",
+    "near_right"
+  ],
+  "class_to_idx": {
+    "far_left": 0,
+    "far_mid": 1,
+    "far_right": 2,
+    "moderate_left": 3,
+    "moderate_mid": 4,
+    "moderate_right": 5,
+    "near_left": 6,
+    "near_mid": 7,
+    "near_right": 8
+  },
+  "recommended_confidence_threshold": 0.65,
+  "zone_control_hints": {
+    "far_left": {
+      "distance_band": "far",
+      "lateral": "left",
+      "fsm_stage": "APPROACH_ARUCO",
+      "v": 0.42,
+      "w": 0.32
+    },
+    "far_mid": {
+      "distance_band": "far",
+      "lateral": "mid",
+      "fsm_stage": "APPROACH_ARUCO",
+      "v": 0.55,
+      "w": 0.0
+    },
+    "far_right": {
+      "distance_band": "far",
+      "lateral": "right",
+      "fsm_stage": "APPROACH_ARUCO",
+      "v": 0.42,
+      "w": -0.32
+    },
+    "moderate_left": {
+      "distance_band": "moderate",
+      "lateral": "left",
+      "fsm_stage": "ALIGN_TAPE",
+      "v": 0.28,
+      "w": 0.24
+    },
+    "moderate_mid": {
+      "distance_band": "moderate",
+      "lateral": "mid",
+      "fsm_stage": "ALIGN_TAPE",
+      "v": 0.34,
+      "w": 0.0
+    },
+    "moderate_right": {
+      "distance_band": "moderate",
+      "lateral": "right",
+      "fsm_stage": "ALIGN_TAPE",
+      "v": 0.28,
+      "w": -0.24
+    },
+    "near_left": {
+      "distance_band": "near",
+      "lateral": "left",
+      "fsm_stage": "FINAL_PARK",
+      "v": 0.16,
+      "w": 0.18
+    },
+    "near_mid": {
+      "distance_band": "near",
+      "lateral": "mid",
+      "fsm_stage": "PARKED",
+      "v": 0.0,
+      "w": 0.0
+    },
+    "near_right": {
+      "distance_band": "near",
+      "lateral": "right",
+      "fsm_stage": "FINAL_PARK",
+      "v": 0.16,
+      "w": -0.18
+    }
+  }
+}

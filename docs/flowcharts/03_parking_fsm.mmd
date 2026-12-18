@@ -1,0 +1,52 @@
+flowchart TD
+    START(["Start: Operator Taps 'Start Auto Park'"])
+    IDLE["State: IDLE -> Reset Counters\nLoad Profile (Quick / Balanced / Precise)"]
+    SEARCH["State: SEARCH_ARUCO\nRotate in Place: v = 0, w = searchDir * searchSpeed"]
+    S_LOCK{"Target ArUco\nLocked 3 Frames?"}
+
+    APPROACH["State: APPROACH_ARUCO\nSteer: w = clamp(-1.35 * bearingErr)\nDrive: v = speedMag * approachSpeed * turnPenalty"]
+    A_LOST{"ArUco Lost\n> 12 Frames?"}
+    A_HAND{"Distance <=\ntargetDist + 35 cm?"}
+
+    ALIGN["State: ALIGN_TAPE\nFuse Tape Lateral Offset + ArUco Bearing + Tilt Angle\nSteer & Creep Toward Bay Center"]
+    AL_LOST{"Both ArUco & Tape\nLost > 10 Frames?"}
+    AL_READY{"Aligned & |distErr|\n<= 2.2 * distTol?"}
+
+    FINAL["State: FINAL_PARK\nPrecision Micro-Creep (deadband |v|,|w| < 0.06 -> 0)\nEvaluate distOk & latOk & angOk"]
+    F_LOST{"Both ArUco & Tape\nLost > 8 Frames?"}
+    F_HOLD{"All Tolerances Held\nfor holdFrames (4/6/8)?"}
+
+    LOST["State: LOST_TARGET\nStop Motion (v = 0, w = 0)\nWait for Re-acquisition"]
+    L_REACQ{"ArUco\nRe-acquired?"}
+    L_TIME{"Timeout\n> 25 Frames?"}
+
+    PARKED["State: PARKED\nSend /api/stop & Disarm Motors\nReport Final Accuracy Score (0-100%)"]
+    END(["End: Autonomous Parking Complete"])
+
+    START --> IDLE --> SEARCH --> S_LOCK
+    S_LOCK -- "No" --> SEARCH
+    S_LOCK -- "Yes" --> APPROACH
+
+    APPROACH --> A_LOST
+    A_LOST -- "Yes" --> LOST
+    A_LOST -- "No" --> A_HAND
+    A_HAND -- "No" --> APPROACH
+    A_HAND -- "Yes" --> ALIGN
+
+    ALIGN --> AL_LOST
+    AL_LOST -- "Yes" --> LOST
+    AL_LOST -- "No" --> AL_READY
+    AL_READY -- "No" --> ALIGN
+    AL_READY -- "Yes" --> FINAL
+
+    FINAL --> F_LOST
+    F_LOST -- "Yes" --> LOST
+    F_LOST -- "No" --> F_HOLD
+    F_HOLD -- "No" --> FINAL
+    F_HOLD -- "Yes" --> PARKED --> END
+
+    LOST --> L_REACQ
+    L_REACQ -- "Yes" --> APPROACH
+    L_REACQ -- "No" --> L_TIME
+    L_TIME -- "Yes" --> SEARCH
+    L_TIME -- "No" --> LOST

@@ -199,14 +199,28 @@ button:disabled {
 }
 
 #cameraVideo {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
   display: none;
+  transform: translateZ(0);
 }
 
-#cvCanvas {
+#cameraVideo.live {
+  display: block;
+}
+
+#cvCanvas,
+#aiCanvas {
+  position: absolute;
+  inset: 0;
   width: 100%;
   height: 100%;
   display: block;
   object-fit: cover;
+  pointer-events: none;
 }
 
 .viewport-empty {
@@ -633,4 +647,312 @@ details.accordion summary::-webkit-details-marker {
   * {
     transition: none !important;
   }
+}
+
+/* Mode Page Switcher */
+.page-tabs {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+  padding: 5px;
+  border-radius: var(--radius-lg);
+  background: var(--surface-muted);
+  border: 1px solid var(--border);
+}
+
+.page-tab {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 38px;
+  border-radius: var(--radius-md);
+  text-decoration: none;
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--text-muted);
+  transition: background-color 180ms ease, color 180ms ease, box-shadow 180ms ease;
+}
+
+.page-tab.active {
+  background: var(--surface);
+  color: var(--primary);
+  box-shadow: var(--shadow-sm);
+}
+
+/* AI Decision-Making Card */
+.decision-card {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-xl);
+  padding: 16px;
+  box-shadow: var(--shadow-md);
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.decision-banner {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 14px;
+  border-radius: var(--radius-lg);
+  background: var(--surface-muted);
+  border: 1px solid var(--border);
+}
+
+.decision-banner.parked {
+  background: var(--success-soft);
+  border-color: rgba(5, 150, 105, 0.30);
+}
+
+.decision-banner.halt {
+  background: var(--warning-soft);
+  border-color: rgba(217, 119, 6, 0.35);
+}
+
+.dir-badge {
+  width: 56px;
+  height: 56px;
+  flex: 0 0 56px;
+  border-radius: 16px;
+  background: var(--primary);
+  color: #ffffff;
+  display: grid;
+  place-items: center;
+  font-size: 28px;
+  font-weight: 800;
+  box-shadow: 0 6px 16px rgba(219, 39, 119, 0.28);
+}
+
+.decision-banner.parked .dir-badge {
+  background: var(--success);
+  box-shadow: 0 6px 16px rgba(5, 150, 105, 0.25);
+}
+
+.decision-banner.halt .dir-badge {
+  background: var(--warning);
+  box-shadow: 0 6px 16px rgba(217, 119, 6, 0.25);
+}
+
+.decision-meta {
+  min-width: 0;
+  flex: 1;
+}
+
+.decision-kicker {
+  font-size: 11.5px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--primary);
+}
+
+.decision-banner.parked .decision-kicker {
+  color: var(--success);
+}
+
+.decision-banner.halt .decision-kicker {
+  color: var(--warning);
+}
+
+.decision-title {
+  margin: 2px 0 3px;
+  font-size: 18px;
+  font-weight: 800;
+  line-height: 1.2;
+  letter-spacing: -0.02em;
+}
+
+.decision-reason {
+  margin: 0;
+  font-size: 12.5px;
+  color: var(--text-muted);
+  line-height: 1.4;
+}
+
+.telemetry-strip {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 8px;
+}
+
+.tele-box {
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  padding: 8px 6px;
+  text-align: center;
+}
+
+.tele-label {
+  display: block;
+  font-size: 10.5px;
+  font-weight: 600;
+  color: var(--text-muted);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.tele-value {
+  display: block;
+  margin-top: 2px;
+  font-size: 14px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+/* 3x3 Spatial Zone Grid */
+.zone-grid-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-muted);
+}
+
+.zone-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 8px;
+}
+
+.zone-cell {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  padding: 10px 6px;
+  border-radius: var(--radius-md);
+  background: var(--bg);
+  border: 1.5px solid var(--border);
+  text-align: center;
+  overflow: hidden;
+}
+
+.zone-cell-bar {
+  position: absolute;
+  left: 0;
+  bottom: 0;
+  height: 4px;
+  background: var(--primary);
+  opacity: 0.45;
+  transition: width 140ms ease;
+}
+
+.zone-cell.active {
+  background: #fce7f3;
+  border-color: var(--primary);
+  box-shadow: 0 3px 10px rgba(219, 39, 119, 0.16);
+}
+
+.zone-cell.active .zone-cell-bar {
+  opacity: 1;
+}
+
+.zone-cell.parked-cell.active {
+  background: var(--success-soft);
+  border-color: var(--success);
+}
+
+.zone-cell.parked-cell.active .zone-cell-bar {
+  background: var(--success);
+}
+
+.zone-name {
+  font-size: 11.5px;
+  font-weight: 700;
+  color: var(--text);
+}
+
+.zone-dir {
+  font-size: 11px;
+  color: var(--text-muted);
+}
+
+.zone-prob {
+  font-size: 12.5px;
+  font-weight: 800;
+  color: var(--primary);
+  font-variant-numeric: tabular-nums;
+}
+
+.zone-cell.parked-cell.active .zone-prob {
+  color: var(--success);
+}
+
+.source-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 10px 14px 14px;
+}
+
+.source-bar .btn-soft {
+  flex: 1;
+  min-width: 100px;
+  height: 36px;
+  font-size: 13px;
+}
+
+/* Sensor Fusion Cue Strip (Line Main / ArUco 5cm Guide / AI 9-Zone) */
+.cue-strip {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 8px;
+}
+
+.cue-pill {
+  background: var(--bg);
+  border: 1.5px solid var(--border);
+  border-radius: var(--radius-md);
+  padding: 7px 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.cue-pill.active-main {
+  background: var(--success-soft);
+  border-color: var(--success);
+}
+
+.cue-pill.active-guide {
+  background: #fce7f3;
+  border-color: var(--primary);
+}
+
+.cue-role {
+  font-size: 9.5px;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  color: var(--text-muted);
+}
+
+.cue-pill.active-main .cue-role {
+  color: var(--success);
+}
+
+.cue-pill.active-guide .cue-role {
+  color: var(--primary);
+}
+
+.cue-val {
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* Prevent Android WebView long-press / scroll from firing pointercancel while holding D-pad */
+.dpad button {
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
 }

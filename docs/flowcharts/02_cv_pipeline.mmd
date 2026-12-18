@@ -1,0 +1,40 @@
+flowchart TD
+    START(["Start: New Camera Frame"])
+    IMG[/"Input: RGBA ImageData (W x H)\nfrom Rear Camera / Simulator"/]
+
+    subgraph ARUCO_PIPE["Stage A: ArUco Fiducial Tracker (app/js/aruco_tracker.js)"]
+        A1["Run Offline js-aruco2 Detector\n(DICT_4X4 / 5X5 / 6X6, maxHamming = 1)"]
+        A2{"Target Marker ID\nDetected?"}
+        A3["Select Largest Marker by Shoelace Area\nCompute Diagonal Center (cx, cy) & Avg Edge s_px"]
+        A4["Pinhole Distance: Z = (W_real * f_px) / s_px\nBearing: e_b = x_raw - x_des (Left/Center/Right)\nPerspective Skew: (L_left - L_right) / max"]
+        A5[/"Output: aruco.detected = true\n{id, distanceCm, bearingError, skew}"/]
+        A6[/"Output: aruco.detected = false"/]
+    end
+
+    subgraph TAPE_PIPE["Stage B: Black Electrical Tape Detector (app/js/tape_detector.js)"]
+        T1["Extract Lower Floor ROI\n(y: 46%-96%, x: 6%-94%, step = 2)"]
+        T2["Compute Rec.601 Luminance Y = (77R+150G+29B)>>8\nAdaptive Threshold: T = min(T_abs, max(20, Y_mean - M))"]
+        T3["Build Dark-Pixel Mask\n& Compute Coverage Ratio"]
+        T4{"Coverage in\n(1.5%, 65%)?"}
+        T5["3-Col Sliding Window: Detect Left & Right Bay Borders\n3-Row Sliding Window: Detect Front Stop Bar"]
+        T6["Compute Lateral Offset & Heading Tilt Angle\ntheta = atan2(y_R - y_L, x_R - x_L) * 180/pi"]
+        T7{"Confidence\n>= 0.35?"}
+        T8[/"Output: tape.detected = true\n{lateralOffset, angleDeg, confidence}"/]
+        T9[/"Output: tape.detected = false"/]
+    end
+
+    FUSE[["Pass (aruco, tape) Results\nto ParkingController FSM"]]
+    END(["End: Frame Processed"])
+
+    START --> IMG
+    IMG --> A1 --> A2
+    A2 -- "Yes" --> A3 --> A4 --> A5 --> FUSE
+    A2 -- "No" --> A6 --> FUSE
+
+    IMG --> T1 --> T2 --> T3 --> T4
+    T4 -- "No" --> T9 --> FUSE
+    T4 -- "Yes" --> T5 --> T6 --> T7
+    T7 -- "Yes" --> T8 --> FUSE
+    T7 -- "No" --> T9
+
+    FUSE --> END

@@ -1,0 +1,269 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#fdf2f8">
+  <title>ParkPilot — AI 9-Zone Decision Model</title>
+  <link rel="stylesheet" href="./styles.css">
+  <!-- Offline vendored js-aruco2 + dictionaries for ArUco 5 cm front guide -->
+  <script src="./vendor/cv.js"></script>
+  <script src="./vendor/aruco.js"></script>
+  <script src="./vendor/aruco_4x4_1000.js"></script>
+  <script src="./vendor/aruco_5x5_1000.js"></script>
+  <script src="./vendor/aruco_6x6_1000.js"></script>
+</head>
+<body>
+  <main class="app">
+    <!-- Minimal Header -->
+    <header class="header">
+      <div class="brand">
+        <div class="brand-mark" aria-hidden="true">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+            <rect x="3" y="3" width="18" height="18" rx="4"></rect>
+            <path d="M9 17V7h4a3 3 0 0 1 0 6H9"></path>
+          </svg>
+        </div>
+        <div class="brand-text">
+          <h1>ParkPilot AI</h1>
+          <p>MobileNetV3 9-Zone Decision</p>
+        </div>
+      </div>
+
+      <div class="header-actions">
+        <button id="btnConnChip" class="conn-chip" type="button" aria-label="Robot connection status">
+          <span class="conn-dot" aria-hidden="true"></span>
+          <span id="connLabel">Offline</span>
+        </button>
+        <button id="btnOpenSettings" class="icon-btn" type="button" aria-label="Open settings">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <circle cx="12" cy="12" r="3"></circle>
+            <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"></path>
+          </svg>
+        </button>
+      </div>
+    </header>
+
+    <!-- Mode Page Switcher -->
+    <nav class="page-tabs" aria-label="Vision mode">
+      <a class="page-tab" href="./index.html">ArUco + Tape</a>
+      <a class="page-tab active" href="./ai.html" aria-current="page">AI 9-Zone Model</a>
+    </nav>
+
+    <!-- Camera / Photo / Test Sample Stage -->
+    <section class="stage-card" aria-label="AI vision input">
+      <div class="viewport">
+        <video id="cameraVideo" playsinline muted></video>
+        <canvas id="aiCanvas" width="480" height="360"></canvas>
+
+        <div id="viewportEmpty" class="viewport-empty">
+          <div class="empty-icon" aria-hidden="true">
+            <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M12 2a4 4 0 0 0-4 4v2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8a2 2 0 0 0-2-2h-2V6a4 4 0 0 0-4-4z"></path>
+              <circle cx="9" cy="14" r="1"></circle>
+              <circle cx="15" cy="14" r="1"></circle>
+            </svg>
+          </div>
+          <h2 id="modelLoadTitle">Loading AI Model…</h2>
+          <p id="modelLoadDesc">Offline MobileNetV3-Small (99.71% test acc, 2.9 MB) runs directly on device.</p>
+          <div class="empty-actions">
+            <button id="btnStartCamera" class="btn-soft primary" type="button" disabled>Enable Camera</button>
+            <button id="btnTrySamples" class="btn-soft" type="button" disabled>Test Samples</button>
+          </div>
+        </div>
+
+        <div id="hudOverlay" class="hud-overlay hidden">
+          <span id="hudZone" class="hud-pill">Ready</span>
+          <span id="hudLatency" class="hud-pill">-- ms</span>
+        </div>
+      </div>
+
+      <div class="source-bar">
+        <button id="btnSwitchCam" class="btn-soft" type="button" disabled>Live Camera</button>
+        <button id="btnUploadPhoto" class="btn-soft" type="button" disabled>Upload Photo</button>
+        <button id="btnNextSample" class="btn-soft" type="button" disabled>Next Sample</button>
+        <input id="photoInput" type="file" accept="image/*" class="hidden">
+      </div>
+    </section>
+
+    <!-- Decision-Making Card ("Where to Go") -->
+    <section class="decision-card" aria-label="Model decision making">
+      <div id="decisionBanner" class="decision-banner">
+        <div id="dirBadge" class="dir-badge" aria-hidden="true">•</div>
+        <div class="decision-meta">
+          <div id="decisionKicker" class="decision-kicker">WAITING FOR INPUT</div>
+          <h2 id="decisionTitle" class="decision-title">Start Camera or Test Samples</h2>
+          <p id="decisionReason" class="decision-reason">The trained 9-zone model will classify your bay position and decide where to steer.</p>
+        </div>
+      </div>
+
+      <div class="cue-strip" aria-label="Active sensor fusion roles">
+        <div id="cueLine" class="cue-pill">
+          <span class="cue-role">LINE (MAIN)</span>
+          <span id="cueLineVal" class="cue-val">Scanning…</span>
+        </div>
+        <div id="cueAruco" class="cue-pill">
+          <span class="cue-role">ARUCO (5cm GUIDE)</span>
+          <span id="cueArucoVal" class="cue-val">Scanning…</span>
+        </div>
+        <div id="cueAi" class="cue-pill">
+          <span class="cue-role">AI 9-ZONE</span>
+          <span id="cueAiVal" class="cue-val">Ready</span>
+        </div>
+      </div>
+
+      <div class="telemetry-strip" aria-label="Motor command preview">
+        <div class="tele-box">
+          <span class="tele-label">Speed (v)</span>
+          <span id="teleV" class="tele-value">0.00</span>
+        </div>
+        <div class="tele-box">
+          <span class="tele-label">Turn (w)</span>
+          <span id="teleW" class="tele-value">0.00</span>
+        </div>
+        <div class="tele-box">
+          <span class="tele-label">Left PWM</span>
+          <span id="teleLeftPwm" class="tele-value">0</span>
+        </div>
+        <div class="tele-box">
+          <span class="tele-label">Right PWM</span>
+          <span id="teleRightPwm" class="tele-value">0</span>
+        </div>
+      </div>
+
+      <div class="zone-grid-header">
+        <span>3×3 Spatial Decision Map</span>
+        <span id="lblGridHint">Tap any zone to test real sample</span>
+      </div>
+      <div id="zoneGrid" class="zone-grid" role="group" aria-label="9-zone probability and decision grid"></div>
+    </section>
+
+    <!-- Autonomous AI Drive Controls -->
+    <section class="controls-card" aria-label="AI parking controls">
+      <div class="control-group">
+        <div class="control-label">
+          <span>Decision Precision</span>
+          <span id="lblFitSummary">Balanced (conf ≥ 65%)</span>
+        </div>
+        <div class="segmented" role="group" aria-label="AI decision precision">
+          <button class="seg-btn" type="button" data-fit="forgiving">Quick</button>
+          <button class="seg-btn active" type="button" data-fit="balanced">Balanced</button>
+          <button class="seg-btn" type="button" data-fit="strict">Precise</button>
+        </div>
+      </div>
+
+      <div class="cta-row">
+        <button id="btnMainAction" class="btn-cta" type="button" disabled>
+          <svg id="ctaIconPlay" width="20" height="20" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><polygon points="6 4 20 12 6 20 6 4"></polygon></svg>
+          <svg id="ctaIconStop" class="hidden" width="20" height="20" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><rect x="5" y="5" width="14" height="14" rx="2"></rect></svg>
+          <span id="ctaLabel">Start AI Auto Park</span>
+        </button>
+      </div>
+
+      <p id="statusCaption" class="status-caption">Loading offline MobileNetV3-Small weights…</p>
+    </section>
+
+    <!-- Manual Motor Selector & Command Pad -->
+    <section class="controls-card" aria-label="Manual motor control">
+      <div class="control-group">
+        <div class="control-label">
+          <span>Motor Channel</span>
+          <span id="lblMotorSide">Both (Left + Right)</span>
+        </div>
+        <div class="segmented" role="group" aria-label="Select motor side">
+          <button class="seg-btn" type="button" data-motor-side="left">Left (ESP1)</button>
+          <button class="seg-btn active" type="button" data-motor-side="both">Both (4WD)</button>
+          <button class="seg-btn" type="button" data-motor-side="right">Right (ESP2)</button>
+        </div>
+      </div>
+
+      <div class="control-group">
+        <div class="control-label">
+          <span>Motor PWM Speed</span>
+          <span id="lblQuickPwm">140 / 255</span>
+        </div>
+        <input id="quickPwm" type="range" min="60" max="255" step="5" value="140" style="width:100%;accent-color:var(--primary);">
+      </div>
+
+      <div class="dpad" id="aiDpad" aria-label="Manual motor commands">
+        <div></div>
+        <button type="button" data-v="0.60" data-w="0" aria-label="Forward">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5"></path><path d="m5 12 7-7 7 7"></path></svg>
+        </button>
+        <div></div>
+        <button type="button" data-v="0" data-w="0.55" aria-label="Turn left">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M19 12H5"></path><path d="m12 19-7-7 7-7"></path></svg>
+        </button>
+        <button type="button" data-v="0" data-w="0" data-stop="1" aria-label="Stop motors">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="6" width="12" height="12" rx="2"></rect></svg>
+        </button>
+        <button type="button" data-v="0" data-w="-0.55" aria-label="Turn right">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14"></path><path d="m12 5 7 7-7 7"></path></svg>
+        </button>
+        <div></div>
+        <button type="button" data-v="-0.60" data-w="0" aria-label="Reverse">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14"></path><path d="m19 12-7 7-7-7"></path></svg>
+        </button>
+        <div></div>
+      </div>
+      <p id="manualStatus" class="status-caption">Select Left, Right, or Both motors and hold a button to send commands.</p>
+    </section>
+  </main>
+
+  <!-- Slide-Over Settings Sheet -->
+  <div id="settingsBackdrop" class="sheet-backdrop" role="dialog" aria-modal="true" aria-labelledby="settingsTitle">
+    <div class="sheet">
+      <div class="sheet-header">
+        <h2 id="settingsTitle">AI Model Settings</h2>
+        <button id="btnCloseSettings" class="icon-btn" type="button" aria-label="Close settings">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M18 6 6 18"></path>
+            <path d="m6 6 12 12"></path>
+          </svg>
+        </button>
+      </div>
+
+      <div class="sheet-section">
+        <h3>Robot Connection</h3>
+        <div class="field-grid">
+          <label class="field">
+            <span>Mode</span>
+            <select id="connMode">
+              <option value="esp32" selected>ESP32 #1 Server (Wi-Fi)</option>
+              <option value="mock">Built-in Mock (Test)</option>
+            </select>
+          </label>
+          <label class="field">
+            <span>Master ESP32 URL</span>
+            <input id="espUrl" type="url" value="http://192.168.4.1">
+          </label>
+        </div>
+      </div>
+
+      <div class="sheet-section">
+        <h3>Decision &amp; Guide Tuning</h3>
+        <div class="field-grid">
+          <label class="field">
+            <span>ArUco Front Stop: <strong id="lblDistVal">5 cm</strong></span>
+            <input id="targetDistCm" type="range" min="3" max="40" step="1" value="5">
+          </label>
+          <label class="field">
+            <span>Tape Darkness: <strong id="lblTapeVal">85</strong></span>
+            <input id="tapeThresh" type="range" min="30" max="150" step="5" value="85">
+          </label>
+          <label class="field">
+            <span>Confidence Gate: <strong id="lblConfVal">65%</strong></span>
+            <input id="confThreshold" type="range" min="40" max="90" step="5" value="65">
+          </label>
+          <label class="field">
+            <span>Max Motor PWM: <strong id="lblPwmVal">140</strong></span>
+            <input id="maxPwm" type="range" min="60" max="255" step="5" value="140">
+          </label>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script type="module" src="./js/ai_main.js"></script>
+</body>
+</html>

@@ -36,3 +36,8 @@ constexpr uint8_t PIN_ENC1_B = 21;
 
 constexpr uint32_t PWM_FREQ_HZ = 20000;
 constexpr uint8_t PWM_RES_BITS = 8;
+
+// Inter-ESP32 wired UART2 link (cross TX2=17 -> Slave RX2=16, RX2=16 <- Slave TX2=17, plus shared GND)
+constexpr uint8_t PIN_LINK_RX = 16;
+constexpr uint8_t PIN_LINK_TX = 17;
+constexpr uint32_t LINK_UART_BAUD = 115200;

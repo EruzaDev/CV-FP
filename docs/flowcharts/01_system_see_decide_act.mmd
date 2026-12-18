@@ -1,0 +1,51 @@
+flowchart TD
+    START(["Start: Power On Robot & Launch ParkPilot App"])
+    INIT["Initialize Rear Camera / 3D Simulator\n& Load Precision Profile (Quick / Balanced / Precise)"]
+    ARM["POST /api/arm -> Acquire Exclusive Lease\nArm Master (Left) & Slave (Right) ESP32s"]
+    ARM_OK{"Lease Acquired &\nSlave Online?"}
+    ARM_ERR[/"Display Connection / Watchdog Fault\n& Halt Motors"/]
+
+    subgraph SEE["1. SEE — Real-Time Computer Vision (Phone App)"]
+        CAP[/"Capture Live Video Frame\n(HTML5 Canvas, 20+ FPS Offline)"/]
+        ARUCO[["ArucoTracker (js-aruco2)\nDetect Marker, Pinhole Distance Z,\nBearing Error & Approach Offset"]]
+        TAPE[["TapeDetector (Floor ROI)\nAdaptive Luminance Threshold,\nBay Borders, Lateral & Tilt Error"]]
+    end
+
+    subgraph DECIDE["2. DECIDE — Autonomous Parking FSM"]
+        FSM[["ParkingController.step()\nSEARCH -> APPROACH -> ALIGN -> FINAL_PARK"]]
+        STOP_BTN{"Operator Stop\nor State == PARKED?"}
+        CMD[/"Compute Normalized Velocity\n(v, w) & Accuracy Score (0-100%)"/]
+    end
+
+    subgraph ACT["3. ACT — Dual-ESP32 Actuation & Safety"]
+        HTTP["POST /api/drive (lease, seq, v, w)\nto Master ESP32 (192.168.4.1)"]
+        WDT_M{"Master Lease, Seq &\n300 ms WDT Valid?"}
+        MIX["Differential PWM Mixer\nL = v - w, R = v + w (Curvature-Preserving)"]
+        LEFT["Drive Left L298N (20 kHz PWM)\n& Read Left Quadrature Encoders"]
+        UDP["Send UDP Port 4210 to Slave (192.168.4.2)\nPacket: P <seq> <p0> <p1>"]
+        WDT_S{"Slave 350 ms\nWatchdog Valid?"}
+        RIGHT["Drive Right L298N (20 kHz PWM)\n& Send 10 Hz UDP Telemetry (S ...)"]
+        SAFE_STOP["Emergency Halt & Disarm\n(PWM = 0 on Both ESP32s)"]
+    end
+
+    DISARM["POST /api/stop -> Disarm Master & Slave\nDisplay Final Parking Accuracy Score"]
+    END(["End: Robot Safely Parked / Stopped"])
+
+    START --> INIT --> ARM --> ARM_OK
+    ARM_OK -- "No" --> ARM_ERR --> END
+    ARM_OK -- "Yes" --> CAP
+    CAP --> ARUCO
+    CAP --> TAPE
+    ARUCO --> FSM
+    TAPE --> FSM
+    FSM --> STOP_BTN
+    STOP_BTN -- "Yes" --> DISARM --> END
+    STOP_BTN -- "No" --> CMD --> HTTP --> WDT_M
+    WDT_M -- "No" --> SAFE_STOP --> END
+    WDT_M -- "Yes" --> MIX
+    MIX --> LEFT
+    MIX --> UDP --> WDT_S
+    WDT_S -- "No" --> SAFE_STOP
+    WDT_S -- "Yes" --> RIGHT
+    LEFT -. "Next Camera Frame" .-> CAP
+    RIGHT -. "10 Hz Telemetry" .-> HTTP

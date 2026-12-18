@@ -64,6 +64,10 @@ IPAddress slaveIp(DEFAULT_SLAVE_IP[0], DEFAULT_SLAVE_IP[1], DEFAULT_SLAVE_IP[2],
 bool slaveSeen = false;
 uint32_t slaveLastSeenMs = 0;
 kenny::SlaveTelemetry slaveTelemetry = {};
+String lastParkZone = "idle";
+String lastParkCmd = "stop";
+uint32_t slaveRxPkts = 0;
+uint32_t lastDebugPrintMs = 0;
 
 void applyMotorRaw(uint8_t pinEn, uint8_t pinInA, uint8_t pinInB, int pwm, bool invertDir) {
   if (pwm == 0) {
@@ -216,8 +220,10 @@ void handleArm() {
   applyLocalOutputs(0, 0);
   char cfgBuf[32];
   snprintf(cfgBuf, sizeof(cfgBuf), "MAXPWM %d\n", maxPwm);
-  sendUdpToSlave(cfgBuf);
-  sendUdpToSlave("ARM\n");
+  for (int i = 0; i < 2; ++i) {
+    sendUdpToSlave(cfgBuf);
+    sendUdpToSlave("ARM\n");
+  }
 
   String json = "{\"ok\":true,\"lease\":";
   json += String(newLease);
@@ -257,8 +263,24 @@ void handleDrive() {
     return;
   }
 
+  if (server.hasArg("zone")) {
+    lastParkZone = server.arg("zone");
+  }
+  if (server.hasArg("cmd")) {
+    lastParkCmd = server.arg("cmd");
+  }
+
   int leftPwm = 0, rightPwm = 0;
-  kenny::mixDifferentialPwm(controlState.v, controlState.w, maxPwm, leftPwm, rightPwm);
+  String sideSel = server.hasArg("side") ? server.arg("side") : "both";
+  if (sideSel == "left") {
+    leftPwm = kenny::clampSignedPwm(static_cast<int>(lroundf(controlState.v * static_cast<float>(maxPwm))), maxPwm);
+    rightPwm = 0;
+  } else if (sideSel == "right") {
+    leftPwm = 0;
+    rightPwm = kenny::clampSignedPwm(static_cast<int>(lroundf(controlState.v * static_cast<float>(maxPwm))), maxPwm);
+  } else {
+    kenny::mixDifferentialPwm(controlState.v, controlState.w, maxPwm, leftPwm, rightPwm);
+  }
 
   const int localPwm = (MASTER_SIDE == 'L') ? leftPwm : rightPwm;
   const int remotePwm = (MASTER_SIDE == 'L') ? rightPwm : leftPwm;
@@ -274,6 +296,9 @@ void handleDrive() {
     }
     sendUdpToSlave(pkt);
   }
+  Serial.printf("[SERVER] HTTP /drive side=%s v=%.2f w=%.2f -> L=%d R=%d (slave=%s)\n",
+                sideSel.c_str(), controlState.v, controlState.w, leftPwm, rightPwm,
+                isSlaveOnline(now) ? "YES" : "NO");
 
   String json = "{\"ok\":true,\"left_pwm\":";
   json += String(leftPwm);
@@ -281,6 +306,8 @@ void handleDrive() {
   json += String(rightPwm);
   json += ",\"seq\":";
   json += String(seq);
+  json += ",\"slave_online\":";
+  json += isSlaveOnline(now) ? "true" : "false";
   json += "}";
   sendJson(200, json);
 }
@@ -332,7 +359,6 @@ void pollSlaveUdp() {
     int n = udp.read(buf, sizeof(buf) - 1);
     if (n > 0) {
       buf[n] = '\0';
-      // Trim trailing newline/CR
       while (n > 0 && (buf[n - 1] == '\n' || buf[n - 1] == '\r')) {
         buf[--n] = '\0';
       }
@@ -343,6 +369,7 @@ void pollSlaveUdp() {
       kenny::SlaveTelemetry parsed;
       if (kenny::parseTelemetryPacket(buf, parsed)) {
         slaveTelemetry = parsed;
+        slaveRxPkts++;
       }
     }
     pktSize = udp.parsePacket();
@@ -400,6 +427,7 @@ void setup() {
   server.on("/api/status", HTTP_GET, handleStatus);
   server.on("/api/arm", HTTP_POST, handleArm);
   server.on("/api/drive", HTTP_POST, handleDrive);
+  server.on("/api/park", HTTP_POST, handleDrive);
   server.on("/api/stop", HTTP_POST, handleStop);
   server.on("/api/config", HTTP_POST, handleConfig);
 
@@ -407,6 +435,7 @@ void setup() {
   server.on("/api/status", HTTP_OPTIONS, handleOptions);
   server.on("/api/arm", HTTP_OPTIONS, handleOptions);
   server.on("/api/drive", HTTP_OPTIONS, handleOptions);
+  server.on("/api/park", HTTP_OPTIONS, handleOptions);
   server.on("/api/stop", HTTP_OPTIONS, handleOptions);
   server.on("/api/config", HTTP_OPTIONS, handleOptions);
   server.onNotFound([]() {
@@ -433,5 +462,37 @@ void loop() {
     for (int i = 0; i < 3; ++i) {
       sendUdpToSlave("STOP\n");
     }
+  }
+
+  // Serial command: send "PING" to probe Slave ESP32 over UDP
+  if (Serial.available()) {
+    String cmd = Serial.readStringUntil('\n');
+    cmd.trim();
+    if (cmd.equalsIgnoreCase("PING")) {
+      sendUdpToSlave("STATUS\n");
+      Serial.printf("[SERVER] Sent UDP STATUS ping to %s:%u\n", slaveIp.toString().c_str(), kenny::UDP_PORT);
+    } else if (cmd.equalsIgnoreCase("TESTRIGHT")) {
+      Serial.printf("[SERVER] Sending Right-motor test PWM=180 to %s:%u\n", slaveIp.toString().c_str(), kenny::UDP_PORT);
+      sendUdpToSlave("MAXPWM 200\n");
+      sendUdpToSlave("ARM\n");
+      sendUdpToSlave("P 1 180 180\n");
+    } else if (cmd.equalsIgnoreCase("STOPRIGHT")) {
+      sendUdpToSlave("STOP\n");
+      Serial.println("[SERVER] Sent STOP to Slave");
+    }
+  }
+
+  if (static_cast<uint32_t>(now - lastDebugPrintMs) >= 2000) {
+    lastDebugPrintMs = now;
+    const bool online = isSlaveOnline(now);
+    const uint32_t age = slaveSeen ? static_cast<uint32_t>(now - slaveLastSeenMs) : 999999UL;
+    Serial.printf("[SERVER] ap_clients=%u | slave_online=%s | slave_ip=%s | age_ms=%lu | rx_telem=%lu | slave_pwm=%d/%d | armed=%d\n",
+                  WiFi.softAPgetStationNum(),
+                  online ? "YES" : "NO",
+                  slaveIp.toString().c_str(),
+                  static_cast<unsigned long>(age),
+                  static_cast<unsigned long>(slaveRxPkts),
+                  slaveTelemetry.pwm0, slaveTelemetry.pwm1,
+                  controlState.armed ? 1 : 0);
   }
 }

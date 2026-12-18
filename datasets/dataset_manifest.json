@@ -1,0 +1,246 @@
+{
+  "seed": 42,
+  "split_ratios": {
+    "train": 0.7,
+    "val": 0.15,
+    "test": 0.15
+  },
+  "classes": [
+    "far_left",
+    "far_mid",
+    "far_right",
+    "moderate_left",
+    "moderate_mid",
+    "moderate_right",
+    "near_left",
+    "near_mid",
+    "near_right"
+  ],
+  "class_to_idx": {
+    "far_left": 0,
+    "far_mid": 1,
+    "far_right": 2,
+    "moderate_left": 3,
+    "moderate_mid": 4,
+    "moderate_right": 5,
+    "near_left": 6,
+    "near_mid": 7,
+    "near_right": 8
+  },
+  "totals": {
+    "valid": 9289,
+    "corrupt": 0,
+    "train": 6501,
+    "val": 1393,
+    "test": 1395
+  },
+  "per_class": {
+    "far_left": {
+      "sources": [
+        {
+          "zip": "far left-samples(1).zip",
+          "prefix": "s1",
+          "valid": 539,
+          "corrupt": 0
+        },
+        {
+          "zip": "far left-samples.zip",
+          "prefix": "s2",
+          "valid": 500,
+          "corrupt": 0
+        }
+      ],
+      "total": 1039,
+      "corrupt": 0,
+      "splits": {
+        "train": 727,
+        "val": 156,
+        "test": 156
+      }
+    },
+    "far_mid": {
+      "sources": [
+        {
+          "zip": "far mid-samples(1).zip",
+          "prefix": "s1",
+          "valid": 516,
+          "corrupt": 0
+        },
+        {
+          "zip": "far mid-samples.zip",
+          "prefix": "s2",
+          "valid": 500,
+          "corrupt": 0
+        }
+      ],
+      "total": 1016,
+      "corrupt": 0,
+      "splits": {
+        "train": 711,
+        "val": 152,
+        "test": 153
+      }
+    },
+    "far_right": {
+      "sources": [
+        {
+          "zip": "far right-samples(1).zip",
+          "prefix": "s1",
+          "valid": 523,
+          "corrupt": 0
+        },
+        {
+          "zip": "far right-samples.zip",
+          "prefix": "s2",
+          "valid": 500,
+          "corrupt": 0
+        }
+      ],
+      "total": 1023,
+      "corrupt": 0,
+      "splits": {
+        "train": 716,
+        "val": 153,
+        "test": 154
+      }
+    },
+    "moderate_left": {
+      "sources": [
+        {
+          "zip": "moderate left -samples.zip",
+          "prefix": "s1",
+          "valid": 546,
+          "corrupt": 0
+        },
+        {
+          "zip": "moderate left-samples.zip",
+          "prefix": "s2",
+          "valid": 500,
+          "corrupt": 0
+        }
+      ],
+      "total": 1046,
+      "corrupt": 0,
+      "splits": {
+        "train": 732,
+        "val": 157,
+        "test": 157
+      }
+    },
+    "moderate_mid": {
+      "sources": [
+        {
+          "zip": "moderate mid-samples(1).zip",
+          "prefix": "s1",
+          "valid": 545,
+          "corrupt": 0
+        },
+        {
+          "zip": "moderate mid-samples.zip",
+          "prefix": "s2",
+          "valid": 500,
+          "corrupt": 0
+        }
+      ],
+      "total": 1045,
+      "corrupt": 0,
+      "splits": {
+        "train": 732,
+        "val": 157,
+        "test": 156
+      }
+    },
+    "moderate_right": {
+      "sources": [
+        {
+          "zip": "modearet right -samples.zip",
+          "prefix": "s1",
+          "valid": 500,
+          "corrupt": 0
+        },
+        {
+          "zip": "moderate right-samples.zip",
+          "prefix": "s2",
+          "valid": 546,
+          "corrupt": 0
+        }
+      ],
+      "total": 1046,
+      "corrupt": 0,
+      "splits": {
+        "train": 732,
+        "val": 157,
+        "test": 157
+      }
+    },
+    "near_left": {
+      "sources": [
+        {
+          "zip": "near left-samples(1).zip",
+          "prefix": "s1",
+          "valid": 515,
+          "corrupt": 0
+        },
+        {
+          "zip": "near left-samples.zip",
+          "prefix": "s2",
+          "valid": 500,
+          "corrupt": 0
+        }
+      ],
+      "total": 1015,
+      "corrupt": 0,
+      "splits": {
+        "train": 710,
+        "val": 152,
+        "test": 153
+      }
+    },
+    "near_mid": {
+      "sources": [
+        {
+          "zip": "near mid-samples(1).zip",
+          "prefix": "s1",
+          "valid": 547,
+          "corrupt": 0
+        },
+        {
+          "zip": "near mid-samples.zip",
+          "prefix": "s2",
+          "valid": 500,
+          "corrupt": 0
+        }
+      ],
+      "total": 1047,
+      "corrupt": 0,
+      "splits": {
+        "train": 733,
+        "val": 157,
+        "test": 157
+      }
+    },
+    "near_right": {
+      "sources": [
+        {
+          "zip": "near right -samples.zip",
+          "prefix": "s1",
+          "valid": 500,
+          "corrupt": 0
+        },
+        {
+          "zip": "near right-samples.zip",
+          "prefix": "s2",
+          "valid": 512,
+          "corrupt": 0
+        }
+      ],
+      "total": 1012,
+      "corrupt": 0,
+      "splits": {
+        "train": 708,
+        "val": 152,
+        "test": 152
+      }
+    }
+  }
+}

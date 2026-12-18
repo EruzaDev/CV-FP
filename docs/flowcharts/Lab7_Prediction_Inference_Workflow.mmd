@@ -1,0 +1,70 @@
+flowchart TD
+    START(["START: Launch ParkPilot App & Tap 'Start Auto Park'"])
+
+    subgraph S1["STAGE 1: INPUT ACQUISITION"]
+        IN1[/"Capture Live Camera Frame (640x480 RGBA)\nPhone Rear Camera (WebRTC / Capacitor WebView)\nor 3D Perspective Demo Simulator"/]
+    end
+
+    subgraph S2["STAGE 2: PREPROCESSING"]
+        PRE1["Extract RGBA ImageData on HTML5 Canvas (20+ FPS)"]
+        PRE2["Branch A (ArUco): Grayscale & Adaptive Thresholding Prep"]
+        PRE3["Branch B (Floor Tape): Crop Lower Floor ROI (y: 46%-96%, x: 6%-94%, step=2)\nRec.601 Luminance Y = (77R+150G+29B)>>8\nAdaptive Threshold T = min(T_abs, max(20, Y_mean - M))"]
+    end
+
+    subgraph S3["STAGE 3: MODEL & DICTIONARY LOADING"]
+        MOD[("Load Offline CV Models & Calibration\n- Vendored js-aruco2 (cv.js, aruco.js)\n- OpenCV Dictionary (DICT_4X4_50 / 5X5 / 6X6, maxHamming=1)\n- Pinhole Params (W_real=10cm, f_px=580px)\n- Precision Profile (Quick / Balanced / Precise)")]
+    end
+
+    subgraph S4["STAGE 4: PREDICTION / INFERENCE"]
+        INF_A[["ArUco Fiducial Inference (aruco_tracker.js)\n- Detect Marker Contours & Decode Bit-Matrix\n- Select Largest Target ID (Shoelace Area)\n- Compute Z_cm = (W_real*f_px)/s_px, Bearing e_b, Skew"]]
+        INF_B[["Black-Tape Bay Inference (tape_detector.js)\n- Build Dark-Pixel Mask & Coverage Ratio\n- 3-Col Window: Left & Right Bay Borders\n- 3-Row Window: Front Stop Bar & Tilt Angle theta"]]
+    end
+
+    subgraph S5["STAGE 5: CONFIDENCE EVALUATION & LOW-CONFIDENCE HANDLING"]
+        CONF_A{"ArUco Valid?\n(ID Match, Hamming <= 1,\n3-Frame Lock)"}
+        CONF_B{"Tape Valid?\n(Coverage 1.5%-65% &\nConfidence >= 0.35)"}
+        LOW_CHK{"Any Valid Cue?\n(ArUco OR Tape)"}
+        LOST_CNT["Increment lostFrames Counter\nMark Low-Confidence Cue as detected = false"]
+        LOST_LIM{"lostFrames >\nState Limit?\n(12 / 10 / 8)"}
+        SAFE_HOLD["LOW-CONFIDENCE ACTION: State = LOST_TARGET\nStop Motion (v = 0, w = 0)\nIf Timeout > 25 Frames -> Re-Enter SEARCH_ARUCO"]
+    end
+
+    subgraph S6["STAGE 6: POSTPROCESSING"]
+        POST1["Sensor Fusion & Parking FSM (parking_controller.js)\nSEARCH_ARUCO -> APPROACH_ARUCO -> ALIGN_TAPE -> FINAL_PARK -> PARKED"]
+        POST2["Compute Normalized Velocity (v, w) & Deadband Filter (|v|,|w| < 0.06 -> 0)\nCalculate Live Parking Accuracy Score (0-100%)\nDraw HUD Overlay (Marker Box, Distance, Pink-to-Green Lane Lock)"]
+        PARK_CHK{"All Tolerances Met\nfor holdFrames (4/6/8)?"}
+    end
+
+    subgraph S7["STAGE 7: SYSTEM OUTPUT & ACTUATION"]
+        OUT_UI[/"Display HUD Status (1 Locate -> 2 Align -> 3 Parked)\n& Real-Time Accuracy Score on Phone Screen"/]
+        OUT_DRIVE["Send POST /api/drive (lease, seq, v, w) to Master ESP32 (192.168.4.1)\nDifferential Mixer (L=v-w, R=v+w) -> Left L298N (20 kHz PWM)\nUDP Port 4210 (P seq p0 p1) -> Slave ESP32 (192.168.4.2) -> Right L298N\n(Protected by 300 ms Master / 350 ms Slave Watchdogs)"]
+        OUT_STOP["Send POST /api/stop -> Disarm Master & Slave ESP32s\nDisplay Final Parking Accuracy Score"]
+    end
+
+    END(["END: Robot Safely Parked & Motors Disarmed"])
+
+    START --> IN1
+    IN1 --> PRE1
+    MOD -. "Provides Dictionaries &\nCalibration Params" .-> INF_A
+    MOD -. "Provides Thresholds &\nProfile Tolerances" .-> INF_B
+    PRE1 --> PRE2 --> INF_A
+    PRE1 --> PRE3 --> INF_B
+
+    INF_A --> CONF_A
+    INF_B --> CONF_B
+    CONF_A -- "Yes (High Conf)" --> LOW_CHK
+    CONF_A -- "No (Low Conf)" --> LOST_CNT
+    CONF_B -- "Yes (High Conf)" --> LOW_CHK
+    CONF_B -- "No (Low Conf)" --> LOST_CNT
+    LOST_CNT --> LOW_CHK
+
+    LOW_CHK -- "No (No Valid Cues)" --> LOST_LIM
+    LOST_LIM -- "Yes" --> SAFE_HOLD
+    LOST_LIM -- "No (Brief Drop)" --> POST1
+    SAFE_HOLD -. "Next Camera Frame" .-> IN1
+
+    LOW_CHK -- "Yes" --> POST1
+    POST1 --> POST2 --> PARK_CHK
+    PARK_CHK -- "No (Continue Parking)" --> OUT_UI --> OUT_DRIVE
+    OUT_DRIVE -. "Closed-Loop Feedback\n(Next Frame + 10 Hz Telemetry)" .-> IN1
+    PARK_CHK -- "Yes (PARKED)" --> OUT_STOP --> END

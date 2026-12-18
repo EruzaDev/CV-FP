@@ -44,6 +44,12 @@
       </div>
     </header>
 
+    <!-- Mode Page Switcher -->
+    <nav class="page-tabs" aria-label="Vision mode">
+      <a class="page-tab active" href="./index.html" aria-current="page">ArUco + Tape</a>
+      <a class="page-tab" href="./ai.html">AI 9-Zone Model</a>
+    </nav>
+
     <!-- Main Camera Stage -->
     <section class="stage-card" aria-label="Parking camera view">
       <div class="viewport">
@@ -186,8 +192,8 @@
             <input id="targetMarkerId" type="number" value="0" min="-1" max="999">
           </div>
           <div class="field">
-            <label for="targetDistCm">Park Distance (cm)</label>
-            <input id="targetDistCm" type="number" value="35" min="10" max="200">
+            <label for="targetDistCm">ArUco Front Stop (cm)</label>
+            <input id="targetDistCm" type="number" value="5" min="3" max="200">
           </div>
         </div>
         <div class="field-row">
@@ -237,6 +243,11 @@
           <span style="color:var(--text-muted);font-size:12px;">Drive</span>
         </summary>
         <div class="accordion-body">
+          <div class="segmented" role="group" aria-label="Select motor side" style="margin-bottom:10px;">
+            <button class="seg-btn" type="button" data-motor-side="left">Left (ESP1)</button>
+            <button class="seg-btn active" type="button" data-motor-side="both">Both</button>
+            <button class="seg-btn" type="button" data-motor-side="right">Right (ESP2)</button>
+          </div>
           <div class="dpad" aria-label="Manual drive pad">
             <div></div>
             <button type="button" data-v="0.55" data-w="0" aria-label="Drive forward">

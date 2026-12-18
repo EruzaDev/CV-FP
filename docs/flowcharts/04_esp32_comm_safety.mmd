@@ -1,0 +1,43 @@
+flowchart TD
+    START(["Start: Master & Slave ESP32 Boot"])
+    BOOT_M["Master ESP32 (Side L): Start Wi-Fi AP\nKENNY-Park-AP (192.168.4.1)\nInit Left L298N (20 kHz PWM) & Encoders"]
+    BOOT_S["Slave ESP32 (Side R): Join AP as STA\nStatic IP 192.168.4.2, UDP Port 4210\nInit Right L298N (20 kHz PWM) & Encoders"]
+
+    subgraph MASTER_LOOP["Master ESP32 Control Loop (192.168.4.1)"]
+        M_REQ[/"Receive HTTP Request\n/api/arm | /api/drive | /api/stop | /api/status"/]
+        M_STOP{"Endpoint ==\n/api/stop?"}
+        M_VALID{"Valid Lease, Monotonic Seq\n& Finite (v, w) in [-1, 1]?"}
+        M_WDT{"Master Watchdog\n<= 300 ms?"}
+        M_FAULT["Latch Fault Flag (BAD_COMMAND / WATCHDOG)\nSet Left PWM = 0 & Send UDP 'STOP'"]
+        M_MIX["Curvature-Preserving Differential Mixer\nL = v - w, R = v + w, Normalize if max > 1\nScale & Clamp to +/- maxPwm [60..255]"]
+        M_ACT["Apply Left PWM to M1/M2 (L298N)\nSend UDP 'P <seq> <p0> <p1>' to 192.168.4.2:4210"]
+    end
+
+    subgraph SLAVE_LOOP["Slave ESP32 Control Loop (192.168.4.2)"]
+        S_UDP[/"Receive UDP Packet on Port 4210\n(P <seq> <p0> <p1> | ARM | STOP)"/]
+        S_WDT{"Slave Watchdog\n<= 350 ms & Armed?"}
+        S_ACT["Apply Right PWM to M1/M2 (L298N)\nUpdate Right Quadrature Encoders"]
+        S_SAFE["Slave Fail-Safe Halt\nSet Right PWM = 0 & Disarm"]
+        S_TEL[/"Send 10 Hz UDP Telemetry to Master\nS <up> <arm> <seq> <c0> <c1> <e0> <e1> <p0> <p1>"/]
+    end
+
+    END(["End: Motors Safely Disarmed"])
+
+    START --> BOOT_M
+    START --> BOOT_S
+    BOOT_M --> M_REQ
+    BOOT_S --> S_UDP
+
+    M_REQ --> M_STOP
+    M_STOP -- "Yes" --> M_FAULT --> END
+    M_STOP -- "No" --> M_VALID
+    M_VALID -- "No" --> M_FAULT
+    M_VALID -- "Yes" --> M_WDT
+    M_WDT -- "No" --> M_FAULT
+    M_WDT -- "Yes" --> M_MIX --> M_ACT
+
+    M_ACT -- "UDP Port 4210" --> S_UDP
+    S_UDP --> S_WDT
+    S_WDT -- "Yes" --> S_ACT --> S_TEL
+    S_WDT -- "No" --> S_SAFE --> S_TEL
+    S_TEL -. "10 Hz Telemetry\n(SLAVE_ONLINE_TIMEOUT = 1000 ms)" .-> M_REQ

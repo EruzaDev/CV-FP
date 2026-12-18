@@ -123,11 +123,20 @@ export class Esp32Client {
     return data;
   }
 
-  async drive(v, w) {
+  async drive(v, w, meta = null) {
     if (!this.armed || !this.lease) return null;
     if (this.mode === 'mock') {
       this.seq++;
-      const [lp, rp] = mixDifferential(v, w, this.mock.maxPwm);
+      let lp = 0;
+      let rp = 0;
+      const side = meta && meta.side ? meta.side : 'both';
+      if (side === 'left') {
+        lp = Math.max(-this.mock.maxPwm, Math.min(this.mock.maxPwm, Math.round(v * this.mock.maxPwm)));
+      } else if (side === 'right') {
+        rp = Math.max(-this.mock.maxPwm, Math.min(this.mock.maxPwm, Math.round(v * this.mock.maxPwm)));
+      } else {
+        [lp, rp] = mixDifferential(v, w, this.mock.maxPwm);
+      }
       this.mock.v = v;
       this.mock.w = w;
       this.mock.leftPwm = lp;
@@ -137,23 +146,27 @@ export class Esp32Client {
       this.mock.rightEnc0 += rp * 0.12;
       this.mock.rightEnc1 += rp * 0.12;
       this.mock.lastCmdMs = performance.now();
-      return { ok: true, left_pwm: lp, right_pwm: rp, seq: this.seq };
+      return { ok: true, left_pwm: lp, right_pwm: rp, seq: this.seq, slave_online: true };
     }
 
     if (this.driveInFlight) {
-      this.pendingDrive = { v, w };
+      this.pendingDrive = { v, w, meta };
       return null;
     }
 
     this.driveInFlight = true;
     try {
       this.seq++;
-      const body = new URLSearchParams({
+      const params = {
         lease: String(this.lease),
         seq: String(this.seq),
         v: v.toFixed(3),
         w: w.toFixed(3),
-      });
+      };
+      if (meta && meta.zone) params.zone = String(meta.zone);
+      if (meta && meta.cmd) params.cmd = String(meta.cmd);
+      if (meta && meta.side) params.side = String(meta.side);
+      const body = new URLSearchParams(params);
       const res = await fetchWithTimeout(
         `${this.baseUrl}/api/drive`,
         {
@@ -175,7 +188,7 @@ export class Esp32Client {
       if (this.pendingDrive && this.armed) {
         const next = this.pendingDrive;
         this.pendingDrive = null;
-        this.drive(next.v, next.w).catch(() => {});
+        this.drive(next.v, next.w, next.meta).catch(() => {});
       }
     }
   }
